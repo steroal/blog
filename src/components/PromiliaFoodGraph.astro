@@ -1,0 +1,544 @@
+---
+import { crops, ings, fdish } from '../data/promilia-foodchain';
+import { dishes } from '../data/promilia-food';
+import { profit } from '../data/promilia-profit';
+
+const nodes = [
+  ...crops.map((c) => ({ name: c.name, kind: 'crop' as const, sub: `${c.min} 分钟 · 收 ${c.per}` })),
+  { name: '尘石', kind: 'point' as const, sub: '矿场' },
+  { name: '呱呱小铺', kind: 'point' as const, sub: '辅料' },
+  { name: '投食点', kind: 'point' as const, sub: '肉' },
+  { name: '林果园', kind: 'point' as const, sub: '野果' },
+];
+
+const iconOf = new Map(dishes.map((d) => [d.name, d.icon]));
+
+const payload = {
+  dishes: fdish.map((d) => ({
+    name: d.name,
+    icon: iconOf.get(d.name) ?? '',
+    star: d.star,
+    price: d.price,
+    mats: d.mats,
+    pf: profit[d.name] ?? null,
+  })),
+  ings,
+  nodes,
+  crops,
+};
+---
+
+<div class="fg not-content" id="fgRoot">
+  <p class="fg-assume">
+    固定按星识 60 级、心得全满、每类采集建筑各 1 座估算。作物右侧的「一块田日产」= 1440 分钟 ÷ 成熟时间 × 每株收获数。
+  </p>
+
+  <div class="fg-report" id="fgReport">
+    <p class="fg-hint">点一道料理：中间列出它的食材，右边连到作物或产出点，这里显示它的价钱和利润。</p>
+  </div>
+
+  <div class="fg-board" id="fgBoard">
+    <svg class="fg-links" id="fgLinks" aria-hidden="true"></svg>
+
+    <section class="fg-col fg-col-1">
+      <h3 class="fg-h">料理 <em>{fdish.length}</em></h3>
+      <ul class="fg-list">
+        {
+          fdish.map((d) => (
+            <li>
+              <button type="button" class="fg-node fg-dish" data-dish={d.name} aria-pressed="false">
+                <span class="fg-star" data-s={d.star.slice(0, 1)}>{d.star}</span>
+                {iconOf.get(d.name) ? (
+                  <img class="fg-ico" src={iconOf.get(d.name)} alt="" width="22" height="22" loading="lazy" />
+                ) : null}
+                <span class="fg-n">{d.name}</span>
+                <span class="fg-out" data-out={d.name} />
+              </button>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section class="fg-col fg-col-2">
+      <h3 class="fg-h">食材 <em>{ings.length}</em></h3>
+      <ul class="fg-list">
+        {
+          ings.map((x) => (
+            <li>
+              <div class="fg-node fg-ing" data-ing={x.name}>
+                <span class="fg-n">{x.name}</span>
+                <span class="fg-tag">{x.fac}</span>
+              </div>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section class="fg-col fg-col-3">
+      <h3 class="fg-h">作物 / 产出 <em>{nodes.length}</em></h3>
+      <ul class="fg-list">
+        {
+          nodes.map((x) => (
+            <li>
+              <div class="fg-node fg-src" data-node={x.name}>
+                <span class="fg-n">{x.name}</span>
+                <span class="fg-tag">{x.sub}</span>
+              </div>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+  </div>
+</div>
+
+<script type="application/json" id="fgData" set:html={JSON.stringify(payload)}></script>
+
+<script>
+  type Mat = { n: string; q: number; k: 'i' | 'c' };
+  type D = {
+    name: string;
+    star: string;
+    price: number;
+    mats: Mat[];
+    pf: { cost: number; profit: number[]; perField: number; daily: number } | null;
+  };
+  type Ing = { name: string; fac: string; src: string; q: number };
+  type Nd = { name: string; kind: 'crop' | 'point'; sub: string };
+
+  const dataEl = document.getElementById('fgData');
+  const root = document.getElementById('fgRoot');
+  if (dataEl && root) {
+    const P: { dishes: D[]; ings: Ing[]; nodes: Nd[] } = JSON.parse(dataEl.textContent || '{}');
+    const dishRows = Array.from(root.querySelectorAll<HTMLElement>('.fg-dish'));
+    const ingRows = Array.from(root.querySelectorAll<HTMLElement>('.fg-ing'));
+    const nodeRows = Array.from(root.querySelectorAll<HTMLElement>('.fg-src'));
+    const board = document.getElementById('fgBoard')!;
+    const svg = document.getElementById('fgLinks') as unknown as SVGSVGElement;
+    const report = document.getElementById('fgReport')!;
+
+    const ingMap = new Map(P.ings.map((x) => [x.name, x]));
+    const dishMap = new Map(P.dishes.map((d) => [d.name, d]));
+    let active = P.dishes[0]?.name ?? '';
+
+    const el = (tag: string, cls?: string, text?: string) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    };
+
+    const linkSets = (d: D) => {
+      const ingSet = new Set<string>();
+      const nodeSet = new Set<string>();
+      for (const m of d.mats) {
+        if (m.k === 'i') {
+          ingSet.add(m.n);
+          const ing = ingMap.get(m.n);
+          if (ing) nodeSet.add(ing.src);
+        } else nodeSet.add(m.n);
+      }
+      return { ingSet, nodeSet };
+    };
+
+    const paint = (d: D | null, ingSet: Set<string>, nodeSet: Set<string>) => {
+      dishRows.forEach((r) => {
+        const on = !!d && r.dataset.dish === d.name;
+        r.classList.toggle('is-on', on);
+        r.classList.toggle('is-dim', !!d && !on);
+        r.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      ingRows.forEach((r) => {
+        const on = ingSet.has(r.dataset.ing || '');
+        r.classList.toggle('is-on', on);
+        r.classList.toggle('is-dim', !!d && !on);
+      });
+      nodeRows.forEach((r) => {
+        const on = nodeSet.has(r.dataset.node || '');
+        r.classList.toggle('is-on', on);
+        r.classList.toggle('is-dim', !!d && !on);
+      });
+    };
+
+    const anchor = (elx: HTMLElement, side: 'right' | 'left', b: DOMRect) => {
+      const r = elx.getBoundingClientRect();
+      return { x: (side === 'right' ? r.right : r.left) - b.left, y: r.top - b.top + r.height / 2 };
+    };
+
+    const draw = (d: D, ingSet: Set<string>) => {
+      const b = board.getBoundingClientRect();
+      svg.setAttribute('width', String(b.width));
+      svg.setAttribute('height', String(b.height));
+      svg.setAttribute('viewBox', `0 0 ${b.width} ${b.height}`);
+      svg.replaceChildren();
+
+      const row = dishRows.find((x) => x.dataset.dish === d.name);
+      if (!row) return;
+      const ns = 'http://www.w3.org/2000/svg';
+      const add = (a: { x: number; y: number }, z: { x: number; y: number }, kind: string) => {
+        const p = document.createElementNS(ns, 'path');
+        const cx = a.x + (z.x - a.x) * 0.48;
+        p.setAttribute('d', `M ${a.x} ${a.y} C ${cx} ${a.y}, ${cx} ${z.y}, ${z.x} ${z.y}`);
+        p.setAttribute('class', `fg-line ${kind}`);
+        svg.appendChild(p);
+      };
+
+      const a0 = anchor(row, 'right', b);
+      for (const m of d.mats) {
+        if (m.k === 'i') {
+          const t = ingRows.find((x) => x.dataset.ing === m.n);
+          if (t) add(a0, anchor(t, 'left', b), 'lvl1');
+        } else {
+          const t = nodeRows.find((x) => x.dataset.node === m.n);
+          if (t) add(a0, anchor(t, 'left', b), 'lvl1 direct');
+        }
+      }
+      for (const name of ingSet) {
+        const ing = ingMap.get(name);
+        const src = ing ? nodeRows.find((x) => x.dataset.node === ing.src) : null;
+        const from = ingRows.find((x) => x.dataset.ing === name);
+        if (src && from) add(anchor(from, 'right', b), anchor(src, 'left', b), 'lvl2');
+      }
+    };
+
+    const renderReport = (d: D) => {
+      report.replaceChildren();
+      const head = el('div', 'fg-r-head');
+      const t = el('div', 'fg-r-title');
+      t.append(el('b', '', d.name), el('span', 'fg-r-sub', `${d.star} · 配方 ${d.mats.map((m) => `${m.n}×${m.q}`).join('、')}`));
+      head.appendChild(t);
+
+      const nums = el('div', 'fg-r-nums');
+      const mk = (label: string, val: string, cls = '') => {
+        const x = el('div', `fg-r-num ${cls}`);
+        x.append(el('b', '', val), el('span', '', label));
+        return x;
+      };
+      if (d.pf) {
+        nums.append(
+          mk('单田日利润', Math.round(d.pf.daily).toLocaleString(), 'is-main'),
+          mk('基础售价', String(d.price)),
+          mk('单个成本', String(d.pf.cost)),
+          mk('涨价后单利', `+${Math.round(d.pf.profit[0])}~+${Math.round(d.pf.profit[d.pf.profit.length - 1])}`),
+          mk('一块田日产', `${d.pf.perField} 份`),
+        );
+      } else {
+        nums.append(mk('基础售价', String(d.price), 'is-main'));
+      }
+      head.appendChild(nums);
+      report.appendChild(head);
+
+      const cap = d.pf
+        ? `按涨价后算，这块田一天能出 ${Math.round(d.pf.daily).toLocaleString()} 硬币。`
+        : '这道菜没有进利润梯度表，只有基础售价。';
+      report.appendChild(el('p', 'fg-r-why', cap));
+    };
+
+    const select = (name: string) => {
+      const d = dishMap.get(name);
+      if (!d) return;
+      active = name;
+      const { ingSet, nodeSet } = linkSets(d);
+      paint(d, ingSet, nodeSet);
+      renderReport(d);
+      const out = root.querySelector<HTMLElement>(`[data-out="${CSS.escape(name)}"]`);
+      if (out) out.textContent = d.pf ? `${Math.round(d.pf.daily).toLocaleString()}/天` : '';
+      requestAnimationFrame(() => draw(d, ingSet));
+    };
+
+    dishRows.forEach((r) => r.addEventListener('click', () => select(r.dataset.dish || '')));
+
+    if (active) select(active);
+
+    let raf = 0;
+    const redraw = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const d = dishMap.get(active);
+        if (d) draw(d, linkSets(d).ingSet);
+      });
+    };
+    window.addEventListener('resize', redraw);
+    if ('ResizeObserver' in window) new ResizeObserver(redraw).observe(board);
+    window.addEventListener('load', redraw);
+  }
+</script>
+
+<style is:global>
+  .fg {
+    margin-block: 0.4rem 2rem;
+  }
+
+  .fg-assume {
+    margin: 0 0 0.9rem;
+    padding: 0.55rem 0.8rem;
+    border-radius: 10px;
+    border-left: 2px solid color-mix(in srgb, var(--sl-color-accent) 32%, transparent);
+    background: color-mix(in srgb, var(--sl-color-accent) 4%, transparent);
+    font-size: 0.76rem;
+    line-height: 1.75;
+    color: var(--sl-color-gray-3);
+  }
+
+  .fg-report {
+    margin-bottom: 1rem;
+    padding: 0.8rem 1rem 0.75rem;
+    border-radius: 13px;
+    border: 1px solid var(--sl-color-hairline-light);
+    background: var(--sl-color-bg-nav);
+  }
+
+  .fg-hint {
+    margin: 0;
+    font-size: 0.8rem;
+    line-height: 1.8;
+    color: var(--sl-color-gray-3);
+  }
+
+  .fg-r-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.45rem;
+  }
+
+  .fg-r-title b {
+    display: block;
+    font-size: 0.98rem;
+    font-weight: 680;
+    color: var(--sl-color-text);
+  }
+
+  .fg-r-sub {
+    font-size: 0.72rem;
+    line-height: 1.6;
+    color: var(--sl-color-gray-3);
+  }
+
+  .fg-r-nums {
+    display: flex;
+    gap: 1.2rem;
+    flex-wrap: wrap;
+  }
+
+  .fg-r-num {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+
+  .fg-r-num b {
+    font-size: 0.92rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-text);
+  }
+
+  .fg-r-num span {
+    font-size: 0.66rem;
+    color: var(--sl-color-gray-4);
+  }
+
+  .fg-r-num.is-main b {
+    font-size: 1.3rem;
+    color: var(--sl-color-accent);
+  }
+
+  .fg-r-why {
+    margin: 0;
+    font-size: 0.76rem;
+    line-height: 1.75;
+    color: var(--sl-color-gray-3);
+  }
+
+  .fg-board {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr) minmax(0, 0.9fr);
+    gap: 1.7rem;
+    align-items: start;
+  }
+
+  .fg-links {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+    z-index: 1;
+  }
+
+  .fg-line {
+    fill: none;
+    stroke: var(--sl-color-accent);
+    stroke-width: 1.2;
+    opacity: 0.55;
+  }
+
+  .fg-line.lvl2 {
+    stroke-width: 1;
+    opacity: 0.4;
+  }
+
+  .fg-line.direct {
+    stroke-dasharray: 4 3;
+  }
+
+  .fg-col {
+    position: relative;
+    z-index: 2;
+    min-width: 0;
+  }
+
+  .fg-h {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    margin: 0 0 0.5rem;
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--sl-color-gray-3);
+  }
+
+  .fg-h em {
+    font-style: normal;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    opacity: 0.55;
+  }
+
+  .fg-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .fg-node {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    width: 100%;
+    padding: 0.26rem 0.45rem;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    font: inherit;
+    text-align: left;
+    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.2s ease;
+  }
+
+  .fg-dish {
+    cursor: pointer;
+  }
+
+  .fg-dish:hover {
+    background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
+  }
+
+  .fg-n {
+    font-size: 0.78rem;
+    color: var(--sl-color-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .fg-star {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.1rem;
+    height: 1.1rem;
+    border-radius: 4px;
+    font-size: 0.58rem;
+    font-weight: 700;
+    color: var(--sl-color-gray-3);
+    background: color-mix(in srgb, var(--sl-color-gray-4) 14%, transparent);
+  }
+
+  .fg-star[data-s='5'] {
+    color: #b4791a;
+    background: color-mix(in srgb, #d99a2b 18%, transparent);
+  }
+  .fg-star[data-s='4'] {
+    color: #7b52c9;
+    background: color-mix(in srgb, #9a6de0 15%, transparent);
+  }
+  .fg-star[data-s='3'] {
+    color: #2f7fa8;
+    background: color-mix(in srgb, #3f97c4 14%, transparent);
+  }
+  :root[data-theme='dark'] .fg-star[data-s='5'] {
+    color: #e8b75c;
+  }
+  :root[data-theme='dark'] .fg-star[data-s='4'] {
+    color: #bda1f0;
+  }
+  :root[data-theme='dark'] .fg-star[data-s='3'] {
+    color: #7fc4e4;
+  }
+
+  .fg-out {
+    flex: none;
+    font-size: 0.66rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-accent);
+  }
+
+  .fg-ico {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+  }
+
+  .fg-tag {
+    flex: none;
+    font-size: 0.62rem;
+    color: var(--sl-color-gray-4);
+    white-space: nowrap;
+    max-width: 6.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .fg-node.is-on {
+    background: color-mix(in srgb, var(--sl-color-accent) 9%, transparent);
+    border-color: color-mix(in srgb, var(--sl-color-accent) 32%, transparent);
+  }
+
+  .fg-dish.is-on {
+    border-color: color-mix(in srgb, var(--sl-color-accent) 52%, transparent);
+  }
+
+  .fg-dish.is-on .fg-n {
+    color: var(--sl-color-accent);
+    font-weight: 650;
+  }
+
+  .fg-node.is-dim {
+    opacity: 0.32;
+  }
+
+  @media (max-width: 46rem) {
+    .fg-board {
+      grid-template-columns: 1fr;
+      gap: 1.3rem;
+    }
+    .fg-links {
+      display: none;
+    }
+  }
+</style>

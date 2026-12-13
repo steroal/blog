@@ -1,0 +1,157 @@
+---
+import { profit } from '../data/promilia-profit';
+import { dishes } from '../data/promilia-food';
+
+const icons = new Map(dishes.map((d) => [d.name, d.icon]));
+const cat = new Map(dishes.map((d) => [d.name, d.category]));
+
+const rows = Object.entries(profit)
+  .map(([name, p]) => ({
+    name,
+    icon: icons.get(name) ?? '',
+    cat: cat.get(name) ?? '',
+    ...p,
+  }))
+  .sort((a, b) => b.daily - a.daily)
+  .slice(0, 12);
+
+const max = rows[0]?.daily || 1;
+const fmt = (n: number) => (n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(Math.round(n)));
+---
+
+<div class="fr not-content">
+  <p class="fr-cap">
+    按「一块田一天的利润」排，数据来自料理利润梯度表。榜上其实是两类菜：前两名是高星高价菜，
+    单份利润几千、一天只出两三份；往后是低星家常菜，单份利润几百，靠一天出六七份堆上来。
+  </p>
+
+  <ol class="fr-list">
+    {
+      rows.map((r, i) => (
+        <li class="fr-row" style={`--p:${Math.max(2, (r.daily / max) * 100)}%`}>
+          <span class="fr-rank">{i + 1}</span>
+          {r.icon ? <img class="fr-ico" src={r.icon} alt="" width="28" height="28" loading="lazy" /> : <span class="fr-ico" />}
+          <span class="fr-name">{r.name}</span>
+          <span class="fr-meta">
+            成本 {r.cost} · 日产 {r.perField} 份
+          </span>
+          <span class="fr-bar" aria-hidden="true" />
+          <span class="fr-daily">{fmt(r.daily)}</span>
+        </li>
+      ))
+    }
+  </ol>
+
+  <p class="fr-note">
+    单位是硬币/天/块田。这里算的是「卖料理」的收益，不含占用灶台的工时；
+    如果灶台不够，实际卡的是烹饪时间而不是田。
+  </p>
+</div>
+
+<style is:global>
+  .fr {
+    margin-block: 0.6rem 1.6rem;
+  }
+
+  .fr-cap {
+    margin: 0 0 0.7rem;
+    font-size: 0.82rem;
+    line-height: 1.8;
+    color: var(--sl-color-gray-3);
+  }
+
+  .fr-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .fr-row {
+    display: grid;
+    grid-template-columns: 1.4rem 28px minmax(6rem, 1fr) auto minmax(4rem, 22%) auto;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.34rem 0.5rem;
+    border-radius: 8px;
+    transition: background-color 0.16s ease;
+  }
+
+  .fr-row:hover {
+    background: color-mix(in srgb, var(--sl-color-accent) 5%, transparent);
+  }
+
+  .fr-rank {
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-gray-4);
+    text-align: right;
+  }
+
+  .fr-row:nth-child(-n + 3) .fr-rank {
+    color: var(--sl-color-accent);
+  }
+
+  .fr-ico {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+  }
+
+  .fr-name {
+    font-size: 0.82rem;
+    color: var(--sl-color-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .fr-meta {
+    font-size: 0.7rem;
+    color: var(--sl-color-gray-4);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fr-bar {
+    display: block;
+    height: 5px;
+    border-radius: 3px;
+    background: linear-gradient(
+      to right,
+      var(--sl-color-accent) var(--p),
+      color-mix(in srgb, var(--sl-color-gray-4) 16%, transparent) var(--p)
+    );
+    opacity: 0.65;
+  }
+
+  .fr-daily {
+    font-size: 0.8rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-accent);
+    text-align: right;
+    min-width: 3.2em;
+  }
+
+  .fr-note {
+    margin: 0.7rem 0 0;
+    font-size: 0.74rem;
+    line-height: 1.75;
+    color: var(--sl-color-gray-4);
+  }
+
+  @media (max-width: 46rem) {
+    .fr-row {
+      grid-template-columns: 1.2rem 24px minmax(4rem, 1fr) auto;
+      gap: 0.4rem;
+    }
+    .fr-meta,
+    .fr-bar {
+      display: none;
+    }
+  }
+</style>

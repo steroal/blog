@@ -26,6 +26,19 @@ export default defineConfig({
         { label: '折腾', autogenerate: { directory: 'tinker' } },
         { label: '随笔', autogenerate: { directory: 'essay' } },
         { label: '索引', autogenerate: { directory: 'library' } },
+        {
+          label: '蓝色星原',
+          items: [
+            { label: '总览', link: '/promilia/' },
+            {
+              label: '图鉴',
+              items: [
+                { label: '工艺品', link: '/promilia/codex/crafts/' },
+                { label: '料理', link: '/promilia/codex/food/' },
+              ],
+            },
+          ],
+        },
         { label: '关于', link: '/about/' },
       ],
       head: [

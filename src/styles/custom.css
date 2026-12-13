@@ -264,9 +264,13 @@ header.header {
 
 /* ============================================================
    自定义光标
+   用预渲染 PNG（tools/build-cursors.mjs 生成），不用 SVG 直出：
+   1. 光标位图管线对 SVG <filter> 支持不可靠，阴影会糊成暗块；
+   2. 32px 位图在 125% / 150% / 200% 缩放下会被二次放大发虚。
+   热点按各档尺寸等比换算（箭头尖端 = 4,3 @32px）。
    ============================================================ */
 html {
-  cursor: url('/cursor.svg') 4 3, auto;
+  cursor: url('/cursor/cursor-32.png') 4 3, url('/cursor.svg') 4 3, auto;
 }
 
 a,
@@ -274,7 +278,37 @@ button,
 summary,
 [role='button'],
 [data-open-modal] {
-  cursor: url('/cursor-pointer.svg') 4 3, pointer;
+  cursor: url('/cursor/cursor-pointer-32.png') 4 3, url('/cursor-pointer.svg') 4 3, pointer;
+}
+
+/* 125% / 150% 缩放 */
+@media (min-resolution: 1.25dppx) {
+  html {
+    cursor: url('/cursor/cursor-48.png') 6 5, auto;
+  }
+
+  a,
+  button,
+  summary,
+  [role='button'],
+  [data-open-modal] {
+    cursor: url('/cursor/cursor-pointer-48.png') 6 5, pointer;
+  }
+}
+
+/* 175% / 200% 及以上缩放 */
+@media (min-resolution: 1.75dppx) {
+  html {
+    cursor: url('/cursor/cursor-64.png') 8 6, auto;
+  }
+
+  a,
+  button,
+  summary,
+  [role='button'],
+  [data-open-modal] {
+    cursor: url('/cursor/cursor-pointer-64.png') 8 6, pointer;
+  }
 }
 
 input,
@@ -473,3 +507,382 @@ details.faq > :last-child {
     justify-content: center;
   }
 }
+
+/* ============================================================
+   蓝色星原 · 分区主页面
+   ============================================================ */
+.pm-hero {
+  margin: 1.6rem 0 2.2rem;
+  padding: 2rem 1.9rem;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--sl-color-accent) 18%, transparent);
+  background: radial-gradient(
+      120% 140% at 12% 0%,
+      color-mix(in srgb, var(--sl-color-accent) 14%, transparent),
+      transparent 62%
+    ),
+    linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--ink-cloud-300) 60%, var(--sl-color-bg-nav)),
+      var(--sl-color-bg-nav)
+    );
+  box-shadow: var(--ink-shadow);
+}
+
+.pm-kicker {
+  margin: 0 0 0.55rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--sl-color-accent);
+}
+
+.sl-markdown-content .pm-title {
+  margin: 0 0 0.6rem;
+  padding: 0;
+  border: 0;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--sl-color-text);
+}
+
+.pm-desc {
+  margin: 0;
+  max-width: 34rem;
+  font-size: 0.92rem;
+  line-height: 1.8;
+  color: var(--sl-color-gray-2);
+}
+
+.pm-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1rem;
+  margin: 1.2rem 0 2rem;
+}
+
+.pm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 1.15rem 1.2rem 1.05rem;
+  border-radius: 16px;
+  border: 1px solid var(--sl-color-hairline-light);
+  background: var(--sl-color-bg-nav);
+  text-decoration: none !important;
+  transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1),
+    border-color 0.22s ease, box-shadow 0.26s ease;
+}
+
+.pm-card:hover {
+  transform: translateY(-3px);
+  border-color: color-mix(in srgb, var(--sl-color-accent) 45%, transparent);
+  box-shadow: var(--ink-shadow-lift);
+}
+
+.pm-card-sub {
+  border-style: dashed;
+}
+
+.pm-card-tag {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--sl-color-gray-4);
+}
+
+.sl-markdown-content .pm-card h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  color: var(--sl-color-text);
+  transition: color 0.2s ease;
+}
+
+.pm-card:hover h3 {
+  color: var(--sl-color-accent);
+}
+
+.pm-card p {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.72;
+  color: var(--sl-color-gray-3);
+}
+
+.pm-card-go {
+  margin-top: 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--sl-color-accent);
+  opacity: 0.75;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.pm-card:hover .pm-card-go {
+  opacity: 1;
+  transform: translateX(3px);
+}
+
+.pm-flow td:first-child {
+  white-space: nowrap;
+}
+
+.pm-lv {
+  display: inline-block;
+  margin-right: 0.35rem;
+  padding: 0.05rem 0.34rem;
+  border-radius: 5px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--sl-color-accent);
+  background: color-mix(in srgb, var(--sl-color-accent) 12%, transparent);
+}
+
+.pm-foot {
+  margin-top: 2.2rem;
+  font-size: 0.76rem;
+  line-height: 1.8;
+  color: var(--sl-color-gray-4);
+}
+
+.pm-foot code {
+  font-size: 0.72rem;
+}
+
+@media (max-width: 40rem) {
+  .pm-hero {
+    padding: 1.5rem 1.25rem;
+    border-radius: 18px;
+  }
+  .sl-markdown-content .pm-title {
+    font-size: 1.25rem;
+  }
+}
+
+/* ============================================================
+   蓝色星原 · 材料大全
+   ============================================================ */
+.mm-tax td:first-child,
+.mm-recipe td:first-child {
+  white-space: nowrap;
+}
+
+.mm-k {
+  display: inline-block;
+  padding: 0.08rem 0.42rem;
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.mm-k1 {
+  color: #2f7fa8;
+  background: color-mix(in srgb, #3f97c4 14%, transparent);
+}
+
+.mm-k2 {
+  color: #7b52c9;
+  background: color-mix(in srgb, #9a6de0 13%, transparent);
+}
+
+.mm-k3 {
+  color: #a8701a;
+  background: color-mix(in srgb, #d99a2b 15%, transparent);
+}
+
+:root[data-theme='dark'] .mm-k1 {
+  color: #7fc4e4;
+}
+:root[data-theme='dark'] .mm-k2 {
+  color: #bda1f0;
+}
+:root[data-theme='dark'] .mm-k3 {
+  color: #e8b75c;
+}
+
+.mm-books {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: 0.9rem;
+  margin: 1.2rem 0 2rem;
+}
+
+.mm-book {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+  padding: 1rem 1.05rem;
+  border-radius: 15px;
+  border: 1px solid var(--sl-color-hairline-light);
+  background: var(--sl-color-bg-nav);
+  text-decoration: none !important;
+  transition: transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1),
+    border-color 0.2s ease, box-shadow 0.24s ease;
+}
+
+.mm-book:hover:not(.is-todo) {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--sl-color-accent) 45%, transparent);
+  box-shadow: var(--ink-shadow-lift);
+}
+
+.mm-book.is-todo {
+  opacity: 0.6;
+  border-style: dashed;
+}
+
+.mm-no {
+  flex: none;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--sl-color-accent);
+  padding-top: 0.15rem;
+}
+
+.sl-markdown-content .mm-book h3 {
+  margin: 0 0 0.28rem;
+  font-size: 0.98rem;
+  font-weight: 650;
+  color: var(--sl-color-text);
+}
+
+.mm-book p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.7;
+  color: var(--sl-color-gray-3);
+}
+
+.mm-arrow {
+  margin-left: auto;
+  flex: none;
+  font-size: 0.76rem;
+  color: var(--sl-color-gray-4);
+  padding-top: 0.15rem;
+}
+
+.mm-note {
+  font-size: 0.8rem;
+  line-height: 1.8;
+  color: var(--sl-color-gray-3);
+  padding: 0.7rem 0.95rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--sl-color-accent) 4%, transparent);
+  border-left: 2px solid color-mix(in srgb, var(--sl-color-accent) 32%, transparent);
+}
+
+.mm-note code {
+  font-size: 0.76rem;
+}
+
+/* ============================================================
+   蓝色星原 · 商品类别
+   ============================================================ */
+.gs-table {
+  font-size: 0.86rem;
+}
+
+.gs-table td:nth-child(n + 2):nth-child(-n + 5) {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.gs-table td:nth-child(5) {
+  color: var(--sl-color-accent);
+}
+
+.gs-table td:nth-child(5) b {
+  font-weight: 700;
+}
+
+@media (max-width: 46rem) {
+  .gs-table {
+    font-size: 0.78rem;
+  }
+}
+
+/* ============================================================
+   蓝色星原 · 料理图鉴
+   ============================================================ */
+.ck-note {
+  margin-top: 1.8rem;
+  font-size: 0.76rem;
+  line-height: 1.8;
+  color: var(--sl-color-gray-4);
+}
+
+.ck-note code {
+  font-size: 0.72rem;
+}
+
+/* ============================================================
+   蓝色星原 · 图鉴首页
+   ============================================================ */
+
+  .cx-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: 1rem;
+    margin: 1.2rem 0 2rem;
+  }
+
+  .cx-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 1.15rem 1.2rem 1.05rem;
+    border-radius: 16px;
+    border: 1px solid var(--sl-color-hairline-light);
+    background: var(--sl-color-bg-nav);
+    text-decoration: none !important;
+    transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1),
+      border-color 0.22s ease, box-shadow 0.26s ease;
+  }
+
+  .cx-card:hover {
+    transform: translateY(-3px);
+    border-color: color-mix(in srgb, var(--sl-color-accent) 45%, transparent);
+    box-shadow: var(--ink-shadow-lift);
+  }
+
+  .cx-tag {
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: var(--sl-color-gray-4);
+  }
+
+  .sl-markdown-content .cx-card h3 {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 650;
+    color: var(--sl-color-text);
+  }
+
+  .cx-card p {
+    margin: 0;
+    font-size: 0.84rem;
+    line-height: 1.72;
+    color: var(--sl-color-gray-3);
+  }
+
+  .cx-go {
+    margin-top: 0.4rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--sl-color-accent);
+    opacity: 0.75;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+
+  .cx-card:hover .cx-go {
+    opacity: 1;
+    transform: translateX(3px);
+  }

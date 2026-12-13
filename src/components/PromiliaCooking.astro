@@ -1,0 +1,940 @@
+---
+import { dishes } from '../data/promilia-food';
+import { profit } from '../data/promilia-profit';
+
+const counts = {
+  all: dishes.length,
+  饱腹: dishes.filter((d) => d.category === '饱腹').length,
+  战斗: dishes.filter((d) => d.category === '战斗').length,
+  生存: dishes.filter((d) => d.category === '生存').length,
+};
+---
+
+<div class="fd not-content" id="fdRoot">
+  <div class="fd-bar">
+    <div class="fd-tabs" role="tablist" aria-label="料理分类">
+      <button class="fd-tab" type="button" role="tab" data-tab="recent" aria-selected="false">
+        <span class="fd-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m4 20 8-8" />
+            <path d="M13 3.5 20.5 11l-3.4 3.4-7.5-7.5z" />
+          </svg>
+        </span>
+        <span class="fd-tab-label">近期</span>
+        <em data-count="recent">0</em>
+      </button>
+
+      <button class="fd-tab is-on" type="button" role="tab" data-tab="all" aria-selected="true">
+        <span class="fd-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="8" cy="8" r="2.6" />
+            <circle cx="16" cy="8" r="2.6" />
+            <circle cx="8" cy="16" r="2.6" />
+            <circle cx="16" cy="16" r="2.6" />
+          </svg>
+        </span>
+        <span class="fd-tab-label">全部</span>
+        <em>{counts.all}</em>
+      </button>
+
+      <button class="fd-tab" type="button" role="tab" data-tab="饱腹" aria-selected="false">
+        <span class="fd-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+            <path d="M12 3.5c3.2 3.7 5 6.5 5 8.7a5 5 0 0 1-10 0c0-2.2 1.8-5 5-8.7Z" />
+          </svg>
+        </span>
+        <span class="fd-tab-label">恢复</span>
+        <em>{counts.饱腹}</em>
+      </button>
+
+      <button class="fd-tab" type="button" role="tab" data-tab="战斗" aria-selected="false">
+        <span class="fd-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20.5V4.5" />
+            <path d="m6.5 10 5.5-5.5L17.5 10" />
+            <path d="M7 14.5h10" />
+          </svg>
+        </span>
+        <span class="fd-tab-label">战斗</span>
+        <em>{counts.战斗}</em>
+      </button>
+
+      <button class="fd-tab" type="button" role="tab" data-tab="生存" aria-selected="false">
+        <span class="fd-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+            <path d="M12 3.2 19 5.8v5.7c0 4.3-2.9 7.5-7 9.3-4.1-1.8-7-5-7-9.3V5.8z" />
+          </svg>
+        </span>
+        <span class="fd-tab-label">生存</span>
+        <em>{counts.生存}</em>
+      </button>
+    </div>
+
+    <label class="fd-search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="m16 16 4 4" />
+      </svg>
+      <input type="search" placeholder="搜菜名，比如「面包」" data-fd-search />
+    </label>
+  </div>
+
+  <div class="fd-grid" id="fdGrid"></div>
+
+  <p class="fd-empty" id="fdEmpty" hidden></p>
+
+  <div class="fd-modal" id="fdDetail" role="dialog" aria-modal="true" aria-label="料理详情" hidden>
+    <div class="fd-modal-card" id="fdDetailCard"></div>
+  </div>
+</div>
+
+<script
+  type="application/json"
+  id="fdData"
+  set:html={JSON.stringify(dishes.map((d) => ({ ...d, pf: profit[d.name] ?? null })))}
+></script>
+
+<script>
+  type FoodTier = {
+    q: string;
+    id: string;
+    price: number | null;
+    satiety: string;
+    effect: string;
+    recipe: { name: string; qty: number }[];
+  };
+  type Dish = {
+    name: string;
+    category: string;
+    star: string;
+    icon: string;
+    desc: string;
+    facility: string;
+    tech: string;
+    tiers: FoodTier[];
+    pf: {
+      cost: number;
+      base: number[];
+      raised: number[];
+      profit: number[];
+      perField: number;
+      daily: number;
+      level: string;
+    } | null;
+  };
+
+  const dataEl = document.getElementById('fdData');
+  const root = document.getElementById('fdRoot');
+  if (dataEl && root) {
+    const dishes: Dish[] = JSON.parse(dataEl.textContent || '[]');
+    const grid = document.getElementById('fdGrid')!;
+    const empty = document.getElementById('fdEmpty')!;
+    const detail = document.getElementById('fdDetail')!;
+    const dlgCard = document.getElementById('fdDetailCard')!;
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('.fd-tab'));
+    const search = root.querySelector<HTMLInputElement>('[data-fd-search]')!;
+    const recentCount = root.querySelector<HTMLElement>('[data-count="recent"]')!;
+
+    const RECENT_KEY = 'promilia:food:recent';
+    const readRecent = (): string[] => {
+      try {
+        const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+        return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : [];
+      } catch {
+        return [];
+      }
+    };
+    const pushRecent = (name: string) => {
+      const list = readRecent().filter((x) => x !== name);
+      list.unshift(name);
+      try {
+        localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 12)));
+      } catch {
+        /* 隐私模式下忽略 */
+      }
+      recentCount.textContent = String(Math.min(list.length, 12));
+    };
+
+    const TAB_LABEL: Record<string, string> = { recent: '近期', all: '全部' };
+    let tab = 'all';
+    let keyword = '';
+    let selected = '';
+
+    const el = (tag: string, cls?: string, text?: string) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    };
+
+    const catIcon = (cat: string) => {
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '1.6');
+      svg.setAttribute('stroke-linejoin', 'round');
+      const p = document.createElementNS(ns, 'path');
+      p.setAttribute(
+        'd',
+        cat === '战斗'
+          ? 'M12 20V5M6.5 10.5 12 5l5.5 5.5'
+          : cat === '生存'
+            ? 'M12 3.4 19 6v5.6c0 4.2-2.9 7.4-7 9.2-4.1-1.8-7-5-7-9.2V6z'
+            : 'M12 3.5c3.2 3.7 5 6.5 5 8.7a5 5 0 0 1-10 0c0-2.2 1.8-5 5-8.7Z',
+      );
+      svg.appendChild(p);
+      return svg;
+    };
+
+    const visible = () => {
+      let list = dishes;
+      if (tab === 'recent') {
+        const recent = readRecent();
+        list = recent.map((n) => dishes.find((d) => d.name === n)).filter(Boolean) as Dish[];
+      } else if (tab !== 'all') {
+        list = dishes.filter((d) => d.category === tab);
+      }
+      if (keyword) {
+        const k = keyword.toLowerCase();
+        list = list.filter((d) => d.name.toLowerCase().includes(k));
+      }
+      return list;
+    };
+
+    const renderGrid = () => {
+      const list = visible();
+      grid.replaceChildren();
+      empty.hidden = list.length > 0;
+
+      if (!list.length) {
+        empty.textContent =
+          tab === 'recent'
+            ? '还没有点开过料理。点开任意一道，这里会记下最近看过的（只存本地浏览器）。'
+            : `没有匹配「${keyword}」的料理。`;
+        return;
+      }
+
+      list.forEach((d, i) => {
+        const card = el('button', 'fd-card') as HTMLButtonElement;
+        card.type = 'button';
+        card.dataset.name = d.name;
+        card.style.setProperty('--i', String(i % 15));
+        card.setAttribute('aria-pressed', d.name === selected ? 'true' : 'false');
+        card.setAttribute('data-cat', d.category);
+
+        const badge = el('span', 'fd-badge');
+        badge.appendChild(catIcon(d.category));
+        badge.title = d.category === '饱腹' ? '恢复' : d.category;
+
+        const plate = el('span', 'fd-plate');
+        const img = document.createElement('img');
+        img.src = d.icon;
+        img.alt = d.name;
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.width = 96;
+        img.height = 96;
+        plate.appendChild(img);
+
+        const name = el('span', 'fd-name', d.name);
+        const sub = el('span', 'fd-sub', d.star);
+
+        card.append(badge, plate, name, sub);
+        card.addEventListener('click', () => {
+          selected = d.name;
+          grid.querySelectorAll('.fd-card').forEach((c) =>
+            c.setAttribute('aria-pressed', c === card ? 'true' : 'false'),
+          );
+          pushRecent(d.name);
+          renderDetail(d);
+        });
+        grid.appendChild(card);
+      });
+    };
+
+    const durationOf = (effect: string) => {
+      const m = effect.match(/持续(\d+)秒/);
+      return m ? `${m[1]} 秒` : '—';
+    };
+    const effectBase = (effect: string) => effect.replace(/，?持续\d+秒/, '');
+
+    const renderDetail = (d: Dish) => {
+      dlgCard.replaceChildren();
+
+      const head = el('div', 'fd-d-head');
+      const thumb = el('div', 'fd-d-thumb');
+      const img = document.createElement('img');
+      img.src = d.icon;
+      img.alt = d.name;
+      thumb.appendChild(img);
+
+      const meta = el('div', 'fd-d-meta');
+      const title = el('h3', 'fd-d-title');
+      title.append(document.createTextNode(d.name));
+      const chip = el('span', 'fd-d-cat', d.category === '饱腹' ? '恢复' : d.category);
+      chip.dataset.cat = d.category;
+      title.appendChild(chip);
+
+      const facts = el('p', 'fd-d-facts');
+      facts.textContent = [d.star, d.facility, d.tech].filter(Boolean).join(' · ');
+
+      if (d.pf) {
+        const pf = el('p', 'fd-d-profit');
+        pf.append(
+          el('b', '', '利润 '),
+          document.createTextNode(
+            `单个成本 ${d.pf.cost} 硬币 · 涨价后单利 +${Math.round(d.pf.profit[0])}~+${Math.round(d.pf.profit[d.pf.profit.length - 1])} · 一块田日产 ${d.pf.perField} 份、日利润约 ${Math.round(d.pf.daily)}`,
+          ),
+        );
+        meta.appendChild(pf);
+      }
+
+      const effect = el('p', 'fd-d-effect');
+      effect.append(el('b', '', '效果 '), document.createTextNode(effectBase(d.tiers[0].effect)));
+
+      meta.append(title, facts);
+      if (d.desc) meta.appendChild(el('p', 'fd-d-desc', d.desc));
+      meta.appendChild(effect);
+      head.append(thumb, meta);
+      dlgCard.appendChild(head);
+
+      if (d.tiers.length > 1) {
+        const table = el('table', 'fd-table');
+        const thead = el('thead');
+        const hr = el('tr');
+        const cols = d.pf
+          ? ['品质', '基础售价', '涨价后单利', '奇波饱腹', '持续', '配方']
+          : ['品质', '售价', '奇波饱腹', '持续', '配方'];
+        cols.forEach((h) => hr.appendChild(el('th', '', h)));
+        thead.appendChild(hr);
+        const tbody = el('tbody');
+        d.tiers.forEach((t, idx) => {
+          const tr = el('tr');
+          tr.dataset.q = t.q;
+          const q = el('td', 'fd-q');
+          q.append(el('span', 'fd-q-dot'), document.createTextNode(t.q));
+          const price = el('td', 'fd-num', t.price == null ? '—' : String(t.price));
+          const sat = el('td', 'fd-num', t.satiety || '—');
+          const dur = el('td', 'fd-num', durationOf(t.effect));
+          const rec = el('td', 'fd-rec');
+          rec.textContent = t.recipe.map((r) => `${r.name} ×${r.qty}`).join('  ·  ');
+          if (d.pf) {
+            const pv = d.pf.profit[idx];
+            const pc = el('td', 'fd-num fd-profit', pv == null ? '—' : `+${Math.round(pv * 10) / 10}`);
+            tr.append(q, price, pc, sat, dur, rec);
+          } else {
+            tr.append(q, price, sat, dur, rec);
+          }
+          tbody.appendChild(tr);
+        });
+        table.append(thead, tbody);
+        dlgCard.appendChild(table);
+        dlgCard.appendChild(
+          el(
+            'p',
+            'fd-d-note',
+            '同一道菜五档品质的效果量级相同，只有持续时间递增；配方要求与品质同档的食材，所以做高阶料理得先把高阶食材备齐。',
+          ),
+        );
+      } else {
+        const t = d.tiers[0];
+        const box = el('div', 'fd-single');
+        const rec = el('p', 'fd-d-effect');
+        rec.append(el('b', '', '配方 '), document.createTextNode(t.recipe.map((r) => `${r.name} ×${r.qty}`).join('  ·  ')));
+        const price = el('p', 'fd-d-facts');
+        price.textContent = `售价 ${t.price ?? '—'} · 奇波饱腹 ${t.satiety || '—'} · 持续 ${durationOf(t.effect)}`;
+        box.append(rec, price);
+        dlgCard.appendChild(box);
+        dlgCard.appendChild(el('p', 'fd-d-note', '这道菜只有一种品质，没有分档。'));
+      }
+
+      const close = el('button', 'fd-d-close', '关闭');
+      close.type = 'button';
+      (close as HTMLButtonElement).addEventListener('click', () => closeModal());
+      dlgCard.appendChild(close);
+
+      openModal();
+    };
+
+    let openedAt = 0;
+    const openModal = () => {
+      openedAt = Date.now();
+      detail.hidden = false;
+      document.documentElement.style.overflow = 'hidden';
+      window.setTimeout(() => detail.classList.add('is-open'), 10);
+      const first = detail.querySelector<HTMLElement>('.fd-d-close');
+      if (first) first.focus({ preventScroll: true });
+    };
+
+    const closeModal = () => {
+      detail.classList.remove('is-open');
+      detail.hidden = true;
+      document.documentElement.style.overflow = '';
+      selected = '';
+      grid.querySelectorAll('.fd-card').forEach((c) => c.setAttribute('aria-pressed', 'false'));
+    };
+
+    detail.addEventListener('click', (e) => {
+      // 刚打开时忽略遮罩点击：按下在卡片、抬起在遮罩的同一个手势不该关掉弹层
+      if (e.target === detail && Date.now() - openedAt > 350) closeModal();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !detail.hidden) closeModal();
+    });
+
+    tabs.forEach((t) => {
+      t.addEventListener('click', () => {
+        tab = t.dataset.tab || 'all';
+        tabs.forEach((x) => {
+          const on = x === t;
+          x.classList.toggle('is-on', on);
+          x.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        renderGrid();
+      });
+    });
+
+    let sTimer = 0;
+    search.addEventListener('input', () => {
+      window.clearTimeout(sTimer);
+      sTimer = window.setTimeout(() => {
+        keyword = search.value.trim();
+        renderGrid();
+      }, 140);
+    });
+
+    recentCount.textContent = String(readRecent().length);
+    renderGrid();
+  }
+</script>
+
+<style is:global>
+  .fd {
+    margin-block: 0.4rem 2.4rem;
+  }
+
+  /* ---------- 顶栏 ---------- */
+  .fd-bar {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 1.1rem;
+  }
+
+  .fd-tabs {
+    display: flex;
+    align-items: stretch;
+    gap: 0.15rem;
+    padding: 0.2rem;
+    border-radius: 14px;
+    border: 1px solid var(--sl-color-hairline-light);
+    background: var(--sl-color-bg-nav);
+  }
+
+  .fd-tab {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.42rem 0.7rem;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    font: inherit;
+    font-size: 0.84rem;
+    color: var(--sl-color-gray-3);
+    cursor: pointer;
+    transition: background-color 0.18s ease, color 0.18s ease;
+  }
+
+  .fd-tab:hover {
+    color: var(--sl-color-text);
+    background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
+  }
+
+  .fd-tab.is-on {
+    color: var(--sl-color-accent);
+    background: color-mix(in srgb, var(--sl-color-accent) 12%, transparent);
+    font-weight: 650;
+  }
+
+  .fd-ico {
+    display: inline-flex;
+  }
+
+  .fd-ico svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .fd-tab em {
+    font-style: normal;
+    font-size: 0.7rem;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.6;
+  }
+
+  .fd-search {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex: 1;
+    min-width: 9rem;
+    max-width: 15rem;
+    padding: 0.34rem 0.65rem;
+    border-radius: 10px;
+    border: 1px solid var(--sl-color-hairline-light);
+    background: var(--sl-color-bg-nav);
+  }
+
+  .fd-search svg {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    color: var(--sl-color-gray-4);
+  }
+
+  .fd-search input {
+    width: 100%;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    font: inherit;
+    font-size: 0.82rem;
+    color: var(--sl-color-text);
+    outline: none;
+  }
+
+  /* ---------- 卡片网格 ---------- */
+  .fd-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    gap: 0.7rem;
+  }
+
+  .fd-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.15rem;
+    padding: 0.75rem 0.4rem 0.55rem;
+    border-radius: 14px;
+    border: 1px solid var(--sl-color-hairline-light);
+    background: var(--sl-color-bg-nav);
+    font: inherit;
+    cursor: pointer;
+    animation: fdIn 0.34s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+    animation-delay: calc(var(--i, 0) * 22ms);
+    transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1),
+      border-color 0.2s ease, box-shadow 0.22s ease, background-color 0.2s ease;
+  }
+
+  .fd-card:hover {
+    transform: translateY(-3px);
+    border-color: color-mix(in srgb, var(--sl-color-accent) 42%, transparent);
+    box-shadow: var(--ink-shadow-lift);
+  }
+
+  .fd-card[aria-pressed='true'] {
+    border-color: var(--sl-color-accent);
+    background: color-mix(in srgb, var(--sl-color-accent) 8%, var(--sl-color-bg-nav));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--sl-color-accent) 40%, transparent);
+  }
+
+  .fd-plate {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle at 50% 42%,
+      color-mix(in srgb, var(--sl-color-accent) 7%, transparent),
+      transparent 68%
+    );
+  }
+
+  .fd-plate img {
+    width: 78%;
+    height: 78%;
+    object-fit: contain;
+    filter: drop-shadow(0 4px 8px rgba(10, 12, 16, 0.14));
+    transition: transform 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  .fd-card:hover .fd-plate img {
+    transform: scale(1.08) rotate(-2deg);
+  }
+
+  .fd-badge {
+    position: absolute;
+    top: 0.45rem;
+    left: 0.5rem;
+    display: inline-flex;
+    padding: 0.14rem;
+    border-radius: 5px;
+    color: var(--sl-color-gray-3);
+    background: color-mix(in srgb, var(--sl-color-gray-4) 12%, transparent);
+  }
+
+  .fd-badge svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .fd-card[data-cat='战斗'] .fd-badge {
+    color: #c05a2e;
+    background: color-mix(in srgb, #e06a38 14%, transparent);
+  }
+
+  .fd-card[data-cat='生存'] .fd-badge {
+    color: #2f7fa8;
+    background: color-mix(in srgb, #3f97c4 14%, transparent);
+  }
+
+  .fd-card[data-cat='饱腹'] .fd-badge {
+    color: #4b8a4b;
+    background: color-mix(in srgb, #5aa85a 14%, transparent);
+  }
+
+  :root[data-theme='dark'] .fd-card[data-cat='战斗'] .fd-badge {
+    color: #f0956a;
+  }
+  :root[data-theme='dark'] .fd-card[data-cat='生存'] .fd-badge {
+    color: #7fc4e4;
+  }
+  :root[data-theme='dark'] .fd-card[data-cat='饱腹'] .fd-badge {
+    color: #8fd08f;
+  }
+
+  .fd-name {
+    margin-top: 0.3rem;
+    font-size: 0.79rem;
+    line-height: 1.35;
+    text-align: center;
+    color: var(--sl-color-text);
+    word-break: break-all;
+  }
+
+  .fd-sub {
+    font-size: 0.68rem;
+    color: var(--sl-color-gray-4);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fd-empty {
+    margin: 1.4rem 0;
+    padding: 1.1rem 1.2rem;
+    border-radius: 12px;
+    border: 1px dashed var(--sl-color-hairline);
+    font-size: 0.84rem;
+    line-height: 1.8;
+    color: var(--sl-color-gray-3);
+  }
+
+  /* ---------- 详情弹层 ---------- */
+  .fd-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: grid;
+    place-items: center;
+    padding: 1.2rem;
+    background: rgba(10, 12, 16, 0.45);
+  }
+
+  .fd-modal[hidden] {
+    display: none;
+  }
+
+  .fd-modal-card {
+    width: min(40rem, 100%);
+    max-height: min(84vh, 44rem);
+    overflow: auto;
+    padding: 1.15rem 1.25rem 1rem;
+    border-radius: 16px;
+    border: 1px solid color-mix(in srgb, var(--sl-color-accent) 26%, transparent);
+    background: var(--sl-color-bg-nav);
+    color: var(--sl-color-text);
+    box-shadow: 0 24px 60px -20px rgba(10, 12, 16, 0.45);
+    transform: translateY(8px);
+    transition: transform 0.22s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+
+  .fd-modal.is-open .fd-modal-card {
+    transform: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .fd-modal,
+    .fd-modal-card {
+      transition: none;
+    }
+  }
+
+  .fd-d-head {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-start;
+    margin-bottom: 0.9rem;
+  }
+
+  .fd-d-thumb {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 76px;
+    height: 76px;
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
+  }
+
+  .fd-d-thumb img {
+    width: 80%;
+    height: 80%;
+    object-fit: contain;
+  }
+
+  .fd-d-meta {
+    min-width: 0;
+  }
+
+  .sl-markdown-content .fd-d-title {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0 0 0.25rem;
+    padding: 0;
+    border: 0;
+    font-size: 1.05rem;
+    font-weight: 680;
+    color: var(--sl-color-text);
+  }
+
+  .fd-d-cat {
+    padding: 0.06rem 0.4rem;
+    border-radius: 5px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: #c05a2e;
+    background: color-mix(in srgb, #e06a38 14%, transparent);
+  }
+
+  .fd-d-cat[data-cat='生存'] {
+    color: #2f7fa8;
+    background: color-mix(in srgb, #3f97c4 14%, transparent);
+  }
+
+  .fd-d-cat[data-cat='饱腹'] {
+    color: #4b8a4b;
+    background: color-mix(in srgb, #5aa85a 14%, transparent);
+  }
+
+  :root[data-theme='dark'] .fd-d-cat {
+    color: #f0956a;
+  }
+  :root[data-theme='dark'] .fd-d-cat[data-cat='生存'] {
+    color: #7fc4e4;
+  }
+  :root[data-theme='dark'] .fd-d-cat[data-cat='饱腹'] {
+    color: #8fd08f;
+  }
+
+  .fd-d-facts {
+    margin: 0 0 0.3rem;
+    font-size: 0.76rem;
+    color: var(--sl-color-gray-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fd-d-desc {
+    margin: 0 0 0.4rem;
+    font-size: 0.8rem;
+    line-height: 1.72;
+    color: var(--sl-color-gray-3);
+  }
+
+
+  .fd-profit {
+    color: #4b8a4b;
+  }
+
+  :root[data-theme='dark'] .fd-profit {
+    color: #8fd08f;
+  }
+
+  .fd-d-profit {
+    margin: 0 0 0.35rem;
+    font-size: 0.8rem;
+    line-height: 1.7;
+    color: var(--sl-color-gray-2);
+  }
+
+  .fd-d-profit b {
+    color: #4b8a4b;
+    font-weight: 650;
+    margin-right: 0.3rem;
+  }
+
+  :root[data-theme='dark'] .fd-d-profit b {
+    color: #8fd08f;
+  }
+
+  .fd-d-effect {
+    margin: 0;
+    font-size: 0.82rem;
+    line-height: 1.7;
+    color: var(--sl-color-gray-2);
+  }
+
+  .fd-d-effect b {
+    color: var(--sl-color-accent);
+    font-weight: 650;
+    margin-right: 0.3rem;
+  }
+
+  .fd-table {
+    width: 100%;
+    font-size: 0.8rem;
+    border-collapse: collapse;
+  }
+
+  .fd-table th {
+    text-align: left;
+    font-weight: 600;
+    font-size: 0.72rem;
+    letter-spacing: 0.04em;
+    color: var(--sl-color-gray-4);
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--sl-color-hairline);
+    white-space: nowrap;
+  }
+
+  .fd-table td {
+    padding: 0.5rem 0.5rem;
+    border-bottom: 1px solid var(--sl-color-hairline-light);
+    vertical-align: top;
+    color: var(--sl-color-gray-2);
+  }
+
+  .fd-table tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .fd-q {
+    white-space: nowrap;
+  }
+
+  .fd-q-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 0.4rem;
+    border-radius: 50%;
+    background: var(--sl-color-gray-4);
+    vertical-align: 0.05em;
+  }
+
+  .fd-table tr[data-q='优质'] .fd-q-dot {
+    background: #5aa85a;
+  }
+  .fd-table tr[data-q='卓越'] .fd-q-dot {
+    background: #3f97c4;
+  }
+  .fd-table tr[data-q='完美'] .fd-q-dot {
+    background: #9a6de0;
+  }
+  .fd-table tr[data-q='臻品'] .fd-q-dot {
+    background: #d99a2b;
+  }
+
+  .fd-num {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fd-rec {
+    font-size: 0.78rem;
+    line-height: 1.6;
+  }
+
+  .fd-single {
+    margin-top: 0.2rem;
+  }
+
+  .fd-d-note {
+    margin: 0.9rem 0 0;
+    font-size: 0.76rem;
+    line-height: 1.75;
+    color: var(--sl-color-gray-4);
+  }
+
+  .fd-d-close {
+    margin-top: 0.9rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: 8px;
+    border: 1px solid var(--sl-color-hairline);
+    background: transparent;
+    font: inherit;
+    font-size: 0.78rem;
+    color: var(--sl-color-gray-3);
+    cursor: pointer;
+    transition: color 0.18s ease, border-color 0.18s ease;
+  }
+
+  .fd-d-close:hover {
+    color: var(--sl-color-accent);
+    border-color: color-mix(in srgb, var(--sl-color-accent) 45%, transparent);
+  }
+
+  @keyframes fdIn {
+    from {
+      transform: translateY(6px);
+    }
+    to {
+      transform: none;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .fd-card {
+      animation: none;
+    }
+  }
+
+  @media (max-width: 46rem) {
+    .fd-grid {
+      grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+      gap: 0.55rem;
+    }
+    .fd-tab {
+      padding: 0.36rem 0.5rem;
+      font-size: 0.78rem;
+    }
+    .fd-tab-label {
+      display: none;
+    }
+    .fd-tab em {
+      font-size: 0.74rem;
+    }
+    .fd-d-head {
+      gap: 0.75rem;
+    }
+    .fd-d-thumb {
+      width: 60px;
+      height: 60px;
+    }
+    .fd-table {
+      font-size: 0.74rem;
+    }
+    .fd-table th:nth-child(3),
+    .fd-table td:nth-child(3) {
+      display: none;
+    }
+  }
+</style>

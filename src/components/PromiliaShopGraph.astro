@@ -1,0 +1,953 @@
+---
+import { goods } from '../data/promilia-goods';
+import { raws, semis } from '../data/promilia-chain';
+import { craftIcon } from '../data/promilia-icons';
+
+const rawNames = new Set(raws.map((r) => r.name));
+const semiNames = new Set(semis.map((s) => s.name));
+
+const payload = {
+  goods: goods.map((g) => ({
+    name: g.name,
+    star: g.star,
+    price: g.price,
+    time: g.time,
+    mats: g.materials.map((m) => ({
+      n: m.name,
+      q: m.qty,
+      k: rawNames.has(m.name) ? 'r' : 's',
+    })),
+  })),
+  semis: semis.map((s) => ({ name: s.name, facility: s.facility, time: s.time, cost: s.cost })),
+  raws,
+};
+
+const usedRaws = Array.from(
+  new Set(goods.flatMap((g) => g.materials.map((m) => m.name)).filter((n) => rawNames.has(n))),
+);
+
+// 第三列：所有原材料，但「商品直接用到的」排在前面
+const rawOrder = [
+  ...raws.filter((r) => usedRaws.includes(r.name)),
+  ...raws.filter((r) => !usedRaws.includes(r.name)),
+];
+---
+
+<div class="cg not-content" id="cgRoot">
+  <p class="cg-assume">
+    固定按星识 60 级、心得全满、每类采集建筑各 1 座、地图增效设施全解锁、奇波 2 只（评分 80）估算。
+    游戏内采集建筑每种只能建一座，多出来的产能来自心得与世界地图的增效设施。
+  </p>
+
+  <div class="cg-report" id="cgReport">
+    <p class="cg-hint">选一件商品：中间会连出它用到的半成品，再连到材料，这里的数字跟着变。</p>
+  </div>
+
+  <div class="cg-board" id="cgBoard">
+    <svg class="cg-links" id="cgLinks" aria-hidden="true"></svg>
+
+    <section class="cg-col cg-col-1">
+      <h3 class="cg-h">商品 <em>{goods.length}</em></h3>
+      <ul class="cg-list">
+        {
+          goods.map((g) => (
+            <li>
+              <button type="button" class="cg-node cg-good" data-good={g.name} aria-pressed="false">
+                <span class="cg-star" data-s={g.star.slice(0, 1)}>{g.star}</span>
+                {craftIcon[g.name] ? (
+                  <img class="cg-ico" src={craftIcon[g.name]} alt="" width="24" height="24" loading="lazy" />
+                ) : null}
+                <span class="cg-n">{g.name}</span>
+                <span class="cg-out" data-out={g.name} />
+              </button>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section class="cg-col cg-col-2">
+      <h3 class="cg-h">半成品 <em>{semis.length}</em></h3>
+      <ul class="cg-list">
+        {
+          semis.map((s) => (
+            <li>
+              <div class="cg-node cg-semi" data-semi={s.name}>
+                {craftIcon[s.name] ? (
+                  <img class="cg-ico" src={craftIcon[s.name]} alt="" width="24" height="24" loading="lazy" />
+                ) : null}
+                <span class="cg-n">{s.name}</span>
+                <span class="cg-q" data-q={s.name} />
+                <span class="cg-tag">{s.facility}</span>
+              </div>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+
+    <section class="cg-col cg-col-3">
+      <h3 class="cg-h">材料 <em>{raws.length}</em></h3>
+      <ul class="cg-list">
+        {
+          rawOrder.map((r) => (
+            <li>
+              <div class="cg-node cg-raw" data-raw={r.name} title={r.src}>
+                {craftIcon[r.name] ? (
+                  <img class="cg-ico" src={craftIcon[r.name]} alt="" width="24" height="24" loading="lazy" />
+                ) : null}
+                <span class="cg-n">{r.name}</span>
+                <span class="cg-need" data-need={r.name} />
+                <span class="cg-d">{r.day}<em>(日)</em></span>
+              </div>
+            </li>
+          ))
+        }
+      </ul>
+    </section>
+  </div>
+
+</div>
+
+<script type="application/json" id="cgData" set:html={JSON.stringify(payload)}></script>
+
+<script>
+  type Mat = { n: string; q: number; k: 'r' | 's' };
+  type Good = { name: string; star: string; price: number; time: number; mats: Mat[] };
+  type Semi = { name: string; facility: string; time: number; cost: Record<string, number> };
+  type Raw = { name: string; src: string; day: number };
+
+  const dataEl = document.getElementById('cgData');
+  const root = document.getElementById('cgRoot');
+  if (dataEl && root) {
+    const P: { goods: Good[]; semis: Semi[]; raws: Raw[] } = JSON.parse(dataEl.textContent || '{}');
+    const goodRows = Array.from(root.querySelectorAll<HTMLElement>('.cg-good'));
+    const semiRows = Array.from(root.querySelectorAll<HTMLElement>('.cg-semi'));
+    const rawRows = Array.from(root.querySelectorAll<HTMLElement>('.cg-raw'));
+    const board = document.getElementById('cgBoard')!;
+    const svg = document.getElementById('cgLinks') as unknown as SVGSVGElement;
+    const report = document.getElementById('cgReport')!;
+
+    const semiMap = new Map(P.semis.map((s) => [s.name, s]));
+    const rawMap = new Map(P.raws.map((r) => [r.name, r]));
+    const goodMap = new Map(P.goods.map((g) => [g.name, g]));
+
+    const BENCH = 2;
+    let active = P.goods[0]?.name ?? '';
+
+    const supplyOf = (name: string) => rawMap.get(name)?.day ?? 0;
+
+    /** 一份半成品受哪种原料限制，一天能产多少份 */
+    const semiCap = (s: Semi) => {
+      let cap = Infinity;
+      let bind = '';
+      for (const [r, q] of Object.entries(s.cost)) {
+        const c = supplyOf(r) / q;
+        if (c < cap) {
+          cap = c;
+          bind = r;
+        }
+      }
+      return { cap: cap === Infinity ? 0 : cap, bind };
+    };
+
+    const calc = (g: Good) => {
+      // 先把半成品折算回原材料，再按「每件商品的总消耗」算上限——
+      // 否则软木这种被多条支路共用的料会被重复计入而高估产量。
+      const need = new Map<string, number>();
+      const via = new Map<string, Set<string>>();
+      for (const m of g.mats) {
+        if (m.k === 's') {
+          const s = semiMap.get(m.n);
+          if (!s) continue;
+          for (const [r, q] of Object.entries(s.cost)) {
+            need.set(r, (need.get(r) || 0) + q * m.q);
+            if (!via.has(r)) via.set(r, new Set());
+            via.get(r)!.add(m.n);
+          }
+        } else {
+          need.set(m.n, (need.get(m.n) || 0) + m.q);
+          if (!via.has(m.n)) via.set(m.n, new Set());
+          via.get(m.n)!.add('直用');
+        }
+      }
+
+      let matCap = Infinity;
+      let bind = '';
+      const rows = Array.from(need.entries()).map(([r, q]) => {
+        const cap = supplyOf(r) / q;
+        if (cap < matCap) {
+          matCap = cap;
+          bind = r;
+        }
+        return { n: r, q, cap, via: Array.from(via.get(r) || []) };
+      });
+      rows.sort((a, b) => a.cap - b.cap);
+
+      const timeCap = (86400 / g.time) * BENCH;
+      return { rows, matCap: matCap === Infinity ? 0 : matCap, bind, timeCap };
+    };
+
+    const linkSets = (g: Good) => {
+      const semiSet = new Set<string>();
+      const rawSet = new Set<string>();
+      for (const m of g.mats) {
+        if (m.k === 's') {
+          semiSet.add(m.n);
+          const s = semiMap.get(m.n);
+          if (s) Object.keys(s.cost).forEach((r) => rawSet.add(r));
+        } else rawSet.add(m.n);
+      }
+      return { semiSet, rawSet };
+    };
+
+    const paintRows = (g: Good | null, semiSet: Set<string>, rawSet: Set<string>) => {
+      goodRows.forEach((el) => {
+        const on = !!g && el.dataset.good === g.name;
+        el.classList.toggle('is-on', on);
+        el.classList.toggle('is-dim', !!g && !on);
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      semiRows.forEach((el) => {
+        const on = semiSet.has(el.dataset.semi || '');
+        el.classList.toggle('is-on', on);
+        el.classList.toggle('is-dim', !!g && !on);
+      });
+      rawRows.forEach((el) => {
+        const on = rawSet.has(el.dataset.raw || '');
+        el.classList.toggle('is-on', on);
+        el.classList.toggle('is-dim', !!g && !on);
+      });
+    };
+
+    const anchor = (el: HTMLElement, side: 'right' | 'left', b: DOMRect) => {
+      const r = el.getBoundingClientRect();
+      return {
+        x: (side === 'right' ? r.right : r.left) - b.left,
+        y: r.top - b.top + r.height / 2,
+      };
+    };
+
+    const drawLinks = (g: Good, semiSet: Set<string>) => {
+      const b = board.getBoundingClientRect();
+      svg.setAttribute('width', String(b.width));
+      svg.setAttribute('height', String(b.height));
+      svg.setAttribute('viewBox', `0 0 ${b.width} ${b.height}`);
+      svg.replaceChildren();
+
+      const gRow = goodRows.find((x) => x.dataset.good === g.name);
+      if (!gRow) return;
+
+      const ns = 'http://www.w3.org/2000/svg';
+      const add = (a: { x: number; y: number }, z: { x: number; y: number }, kind: string) => {
+        const path = document.createElementNS(ns, 'path');
+        const cx = a.x + (z.x - a.x) * 0.48;
+        path.setAttribute('d', `M ${a.x} ${a.y} C ${cx} ${a.y}, ${cx} ${z.y}, ${z.x} ${z.y}`);
+        path.setAttribute('class', `cg-line ${kind}`);
+        svg.appendChild(path);
+      };
+
+      const gA = anchor(gRow, 'right', b);
+
+      for (const m of g.mats) {
+        if (m.k === 's') {
+          const el = semiRows.find((x) => x.dataset.semi === m.n);
+          if (el) add(gA, anchor(el, 'left', b), 'lvl1');
+        } else {
+          const el = rawRows.find((x) => x.dataset.raw === m.n);
+          if (el) add(gA, anchor(el, 'left', b), 'lvl1 direct');
+        }
+      }
+
+      for (const name of semiSet) {
+        const s = semiMap.get(name);
+        const sRow = semiRows.find((x) => x.dataset.semi === name);
+        if (!s || !sRow) continue;
+        const a = anchor(sRow, 'right', b);
+        for (const r of Object.keys(s.cost)) {
+          const el = rawRows.find((x) => x.dataset.raw === r);
+          if (el) add(a, anchor(el, 'left', b), 'lvl2');
+        }
+      }
+    };
+
+    const el = (tag: string, cls?: string, text?: string) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    };
+
+    const renderReport = (g: Good) => {
+      const { rows, matCap, bind, timeCap } = calc(g);
+      const finalCap = Math.min(matCap, timeCap);
+      const timeBound = timeCap < matCap;
+
+      report.replaceChildren();
+
+      const head = el('div', 'cg-r-head');
+      const t = el('div', 'cg-r-title');
+      t.append(el('b', '', g.name), el('span', 'cg-r-sub', `${g.star} · 售价 ${g.price} · ${g.time}s / 件`));
+      head.appendChild(t);
+
+      const nums = el('div', 'cg-r-nums');
+      const mk = (label: string, val: string, cls: string) => {
+        const d = el('div', `cg-r-num ${cls}`);
+        d.append(el('b', '', val), el('span', '', label));
+        return d;
+      };
+      const coins = Math.floor(finalCap) * g.price;
+      nums.append(
+        mk('一天最多', `${Math.floor(finalCap)} 件`, 'is-main'),
+        mk('日毛利', `${coins >= 10000 ? Math.round(coins / 1000) + 'k' : coins}`, ''),
+        mk('材料上限', `${Math.floor(matCap)} 件`, ''),
+        mk('耗时上限', `${Math.floor(timeCap)} 件`, ''),
+      );
+      head.appendChild(nums);
+      report.appendChild(head);
+
+      const why = el('p', 'cg-r-why');
+      why.append(
+        el('span', 'cg-r-tag', timeBound ? '卡在耗时' : '卡在材料'),
+        document.createTextNode(
+          timeBound
+            ? ` 一件 ${g.time}s，按 ${BENCH} 个工作台算，一天最多 ${Math.floor(timeCap)} 件。`
+            : ` ${bind} 的日供只够做 ${Math.floor(finalCap)} 件。`,
+        ),
+      );
+      const up = el('span', 'cg-r-up', `涨价后 ${Math.round(g.price * 1.35)}/件`);
+      up.title = '集市行情每天固定 +35%，同一件成品含多味涨价材料也不叠加';
+      why.appendChild(up);
+      report.appendChild(why);
+
+      const semiLine = el('p', 'cg-r-semi');
+      semiLine.append(
+        el('span', 'cg-r-tag2', '半成品'),
+        document.createTextNode(
+          g.mats.map((m) => `${m.n} ×${m.q}`).join('  ·  ') + '（下表已折算成原材料）',
+        ),
+      );
+      report.appendChild(semiLine);
+
+      const table = el('table', 'cg-r-table');
+      const thead = el('thead');
+      const hr = el('tr');
+      ['原材料', '经哪条线', '单件总耗', '日供', '可支撑'].forEach((h) => hr.appendChild(el('th', '', h)));
+      thead.appendChild(hr);
+
+      const tbody = el('tbody');
+      rows.forEach((r) => {
+        const tr = el('tr');
+        if (!timeBound && Math.floor(r.cap) === Math.floor(finalCap)) tr.classList.add('is-bind');
+        const nameCell = el('td', 'cg-r-name');
+        nameCell.append(el('span', 'cg-dot r'), document.createTextNode(r.n));
+        tr.append(
+          nameCell,
+          el('td', 'cg-r-via', r.via.join('、')),
+          el('td', 'cg-r-numc', `×${Math.round(r.q * 10) / 10}`),
+          el('td', 'cg-r-numc', String(Math.round(supplyOf(r.n)))),
+          el('td', 'cg-r-numc', `${Math.floor(r.cap)} 件`),
+        );
+        tbody.appendChild(tr);
+      });
+      table.append(thead, tbody);
+      const det = el('details', 'cg-r-details');
+      det.appendChild(el('summary', '', '材料明细'));
+      det.appendChild(table);
+      report.appendChild(det);
+    };
+
+    const select = (name: string) => {
+      const g = goodMap.get(name);
+      if (!g) return;
+      active = name;
+      const { semiSet, rawSet } = linkSets(g);
+      paintRows(g, semiSet, rawSet);
+      renderReport(g);
+
+      semiRows.forEach((r) => {
+        const q = r.querySelector<HTMLElement>('[data-q]');
+        if (!q) return;
+        const m = g.mats.find((x) => x.n === r.dataset.semi);
+        q.textContent = m ? `×${m.q}` : '';
+      });
+
+      // 原材料一侧写算式：几件半成品 × 每件吃多少，直用的材料只写数量
+      const terms = new Map<string, { q: number; per: number; via: string }[]>();
+      for (const m of g.mats) {
+        if (m.k === 's') {
+          const sm = semiMap.get(m.n);
+          if (!sm) continue;
+          for (const [raw, per] of Object.entries(sm.cost)) {
+            if (!terms.has(raw)) terms.set(raw, []);
+            terms.get(raw)!.push({ q: m.q, per, via: m.n });
+          }
+        } else {
+          if (!terms.has(m.n)) terms.set(m.n, []);
+          terms.get(m.n)!.push({ q: m.q, per: 1, via: '直接使用' });
+        }
+      }
+      rawRows.forEach((row) => {
+        const cell = row.querySelector<HTMLElement>('[data-need]');
+        if (!cell) return;
+        const list = terms.get(row.dataset.raw || '');
+        if (!list) {
+          cell.textContent = '';
+          row.removeAttribute('title');
+          return;
+        }
+        cell.replaceChildren();
+        cell.append(
+          document.createTextNode(
+            list.map((t) => (t.per === 1 ? `${t.q}` : `${t.q}*${t.per}`)).join(' + '),
+          ),
+        );
+        const total = list.reduce((n, t) => n + t.q * t.per, 0);
+        if (!(list.length === 1 && list[0].per === 1)) {
+          const em = document.createElement('em');
+          em.textContent = ` (${Math.round(total * 10) / 10})`;
+          cell.appendChild(em);
+        }
+        row.title = `做一件共需 ${Math.round(total * 10) / 10} · 经由 ${list.map((t) => t.via).join('、')}`;
+      });
+      goodRows.forEach((r) => {
+        const o = r.querySelector<HTMLElement>('[data-out]');
+        if (!o) return;
+        o.textContent = r.dataset.good === name ? `${Math.floor(Math.min(calc(g).matCap, calc(g).timeCap))} 件/天` : '';
+      });
+
+      requestAnimationFrame(() => drawLinks(g, semiSet));
+    };
+
+    goodRows.forEach((row) => {
+      row.addEventListener('click', () => select(row.dataset.good || ''));
+    });
+
+    if (active) select(active);
+
+    let raf = 0;
+    const redraw = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const g = goodMap.get(active);
+        if (g) drawLinks(g, linkSets(g).semiSet);
+      });
+    };
+    window.addEventListener('resize', redraw);
+    if ('ResizeObserver' in window) new ResizeObserver(redraw).observe(board);
+    window.addEventListener('load', redraw);
+  }
+</script>
+
+<style is:global>
+  .cg {
+    margin-block: 0.4rem 2.4rem;
+  }
+
+  /* ---------- 假设说明 ---------- */
+  .cg-assume {
+    margin: 0 0 1rem;
+    padding: 0.55rem 0.8rem;
+    border-radius: 10px;
+    border-left: 2px solid color-mix(in srgb, var(--sl-color-accent) 32%, transparent);
+    background: color-mix(in srgb, var(--sl-color-accent) 4%, transparent);
+    font-size: 0.76rem;
+    line-height: 1.75;
+    color: var(--sl-color-gray-3);
+  }
+
+  .cg-ico {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    padding: 2px;
+    object-fit: contain;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--sl-color-gray-4) 15%, transparent);
+  }
+
+  .cg-out {
+    flex: none;
+    font-size: 0.66rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-accent);
+    white-space: nowrap;
+  }
+
+  .cg-q {
+    flex: none;
+    font-size: 0.68rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-accent);
+  }
+
+  /* ---------- 三列板 ---------- */
+  .cg-board {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.58fr) minmax(0, 1.18fr);
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  .cg-links {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: visible;
+    z-index: 1;
+  }
+
+  .cg-line {
+    fill: none;
+    stroke: var(--sl-color-accent);
+    stroke-width: 1.2;
+    opacity: 0.55;
+  }
+
+  .cg-line.lvl2 {
+    stroke-width: 1;
+    opacity: 0.4;
+  }
+
+  .cg-line.direct {
+    stroke-dasharray: 4 3;
+    opacity: 0.5;
+  }
+
+  .cg-col {
+    position: relative;
+    z-index: 2;
+    min-width: 0;
+  }
+
+  .cg-h {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    margin: 0 0 0.55rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--sl-color-gray-3);
+  }
+
+  .cg-h em {
+    font-style: normal;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    opacity: 0.55;
+  }
+
+  .cg-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  /* ---------- 行 ---------- */
+  .cg-node {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    width: 100%;
+    padding: 0.32rem 0.5rem;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    font: inherit;
+    text-align: left;
+    transition: background-color 0.16s ease, border-color 0.16s ease, opacity 0.2s ease;
+  }
+
+  .cg-good {
+    cursor: pointer;
+  }
+
+  .cg-good:hover {
+    background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
+  }
+
+  .cg-n {
+    font-size: 0.8rem;
+    color: var(--sl-color-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .cg-star {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.15rem;
+    height: 1.15rem;
+    border-radius: 4px;
+    font-size: 0.6rem;
+    font-weight: 700;
+    color: var(--sl-color-gray-3);
+    background: color-mix(in srgb, var(--sl-color-gray-4) 14%, transparent);
+  }
+
+  .cg-star[data-s='5'] {
+    color: #b4791a;
+    background: color-mix(in srgb, #d99a2b 18%, transparent);
+  }
+  .cg-star[data-s='4'] {
+    color: #7b52c9;
+    background: color-mix(in srgb, #9a6de0 15%, transparent);
+  }
+  .cg-star[data-s='3'] {
+    color: #2f7fa8;
+    background: color-mix(in srgb, #3f97c4 14%, transparent);
+  }
+  :root[data-theme='dark'] .cg-star[data-s='5'] {
+    color: #e8b75c;
+  }
+  :root[data-theme='dark'] .cg-star[data-s='4'] {
+    color: #bda1f0;
+  }
+  :root[data-theme='dark'] .cg-star[data-s='3'] {
+    color: #7fc4e4;
+  }
+
+  .cg-semi .cg-n,
+  .cg-raw .cg-n {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .cg-tag {
+    flex: none;
+    font-size: 0.64rem;
+    color: var(--sl-color-gray-4);
+    white-space: nowrap;
+  }
+
+  .cg-need {
+    flex: none;
+    font-size: 0.67rem;
+    letter-spacing: -0.01em;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-accent);
+    white-space: nowrap;
+  }
+
+  .cg-need em,
+  .cg-d em {
+    font-style: normal;
+    font-weight: 400;
+    color: var(--sl-color-gray-4);
+  }
+
+  .cg-need:not(:empty) + .cg-d {
+    margin-left: 0.3rem;
+  }
+
+  .cg-d {
+    flex: none;
+    font-size: 0.68rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-gray-3);
+  }
+
+  /* ---------- 状态 ---------- */
+  .cg-node.is-on {
+    background: color-mix(in srgb, var(--sl-color-accent) 9%, transparent);
+    border-color: color-mix(in srgb, var(--sl-color-accent) 32%, transparent);
+  }
+
+  .cg-good.is-on {
+    border-color: color-mix(in srgb, var(--sl-color-accent) 52%, transparent);
+  }
+
+  .cg-good.is-on .cg-n {
+    color: var(--sl-color-accent);
+    font-weight: 650;
+  }
+
+  .cg-raw.is-on .cg-d {
+    color: var(--sl-color-accent);
+    background: color-mix(in srgb, var(--sl-color-accent) 14%, transparent);
+  }
+
+  .cg-node.is-dim {
+    opacity: 0.34;
+  }
+
+  /* ---------- 报告 ---------- */
+  .cg-report {
+    margin-bottom: 1.1rem;
+    padding: 0.85rem 1.05rem 0.8rem;
+    border-radius: 14px;
+    border: 1px solid color-mix(in srgb, var(--sl-color-accent) 22%, transparent);
+    background: var(--sl-color-bg-nav);
+    box-shadow: 0 10px 30px -22px rgba(10, 12, 16, 0.5);
+  }
+
+  .cg-r-details {
+    margin-top: 0.55rem;
+    border-top: 1px solid var(--sl-color-hairline-light);
+    padding-top: 0.45rem;
+  }
+
+  .cg-r-details summary {
+    cursor: pointer;
+    font-size: 0.74rem;
+    color: var(--sl-color-gray-3);
+    list-style: none;
+  }
+
+  .cg-r-details summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .cg-r-details summary::before {
+    content: '+ ';
+    color: var(--sl-color-accent);
+  }
+
+  .cg-r-details[open] summary::before {
+    content: '− ';
+  }
+
+  .cg-r-details summary::after {
+    content: '';
+  }
+
+  .cg-r-details[open] summary {
+    margin-bottom: 0.4rem;
+  }
+
+  .cg-hint {
+    margin: 0;
+    font-size: 0.82rem;
+    line-height: 1.8;
+    color: var(--sl-color-gray-3);
+  }
+
+  .cg-r-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.7rem;
+  }
+
+  .cg-r-title b {
+    display: block;
+    font-size: 1rem;
+    font-weight: 680;
+    color: var(--sl-color-text);
+  }
+
+  .cg-r-sub {
+    font-size: 0.74rem;
+    color: var(--sl-color-gray-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cg-r-nums {
+    display: flex;
+    gap: 1.4rem;
+  }
+
+  .cg-r-num {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+
+  .cg-r-num b {
+    font-size: 0.98rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-text);
+  }
+
+  .cg-r-num span {
+    font-size: 0.68rem;
+    color: var(--sl-color-gray-4);
+  }
+
+  .cg-r-num.is-main b {
+    font-size: 1.35rem;
+    color: var(--sl-color-accent);
+  }
+
+  .cg-r-why {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0 0 0.8rem;
+    font-size: 0.78rem;
+    line-height: 1.7;
+    color: var(--sl-color-gray-2);
+  }
+
+  .cg-r-up {
+    margin-left: auto;
+    flex: none;
+    padding: 0.04rem 0.4rem;
+    border-radius: 5px;
+    font-size: 0.68rem;
+    color: #a8701a;
+    background: color-mix(in srgb, #d99a2b 14%, transparent);
+  }
+
+  :root[data-theme='dark'] .cg-r-up {
+    color: #e8b75c;
+  }
+
+  .cg-r-tag {
+    flex: none;
+    padding: 0.06rem 0.36rem;
+    border-radius: 5px;
+    font-size: 0.68rem;
+    color: var(--sl-color-accent);
+    background: color-mix(in srgb, var(--sl-color-accent) 13%, transparent);
+  }
+
+  .cg-r-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.78rem;
+  }
+
+  .cg-r-table th {
+    text-align: left;
+    font-weight: 600;
+    font-size: 0.7rem;
+    letter-spacing: 0.03em;
+    color: var(--sl-color-gray-4);
+    padding: 0.35rem 0.4rem;
+    border-bottom: 1px solid var(--sl-color-hairline);
+    white-space: nowrap;
+  }
+
+  .cg-r-table td {
+    padding: 0.4rem;
+    border-bottom: 1px solid var(--sl-color-hairline-light);
+    color: var(--sl-color-gray-2);
+  }
+
+  .cg-r-table tr:last-child td {
+    border-bottom: 0;
+  }
+
+  .cg-r-table tr.is-bind td {
+    background: color-mix(in srgb, var(--sl-color-accent) 5%, transparent);
+  }
+
+  .cg-r-name {
+    white-space: nowrap;
+    color: var(--sl-color-text);
+  }
+
+  .cg-r-numc {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .cg-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 0.35rem;
+    border-radius: 50%;
+    vertical-align: 0.08em;
+  }
+
+  .cg-dot.s {
+    background: #3f97c4;
+  }
+
+  .cg-dot.r {
+    background: #d99a2b;
+  }
+
+
+  .cg-r-semi {
+    margin: 0 0 0.5rem;
+    font-size: 0.75rem;
+    line-height: 1.7;
+    color: var(--sl-color-gray-3);
+  }
+
+  .cg-r-tag2 {
+    display: inline-block;
+    margin-right: 0.4rem;
+    padding: 0.02rem 0.34rem;
+    border-radius: 4px;
+    font-size: 0.64rem;
+    color: #2f7fa8;
+    background: color-mix(in srgb, #3f97c4 14%, transparent);
+  }
+
+  :root[data-theme='dark'] .cg-r-tag2 {
+    color: #7fc4e4;
+  }
+
+  .cg-r-via {
+    font-size: 0.72rem;
+    color: var(--sl-color-gray-4);
+  }
+
+  .cg-r-note {
+    margin: 0.7rem 0 0;
+    font-size: 0.74rem;
+    line-height: 1.75;
+    color: var(--sl-color-gray-4);
+  }
+
+  @media (max-width: 58rem) {
+    .cg-board {
+      gap: 0.9rem;
+    }
+    .cg-n {
+      font-size: 0.75rem;
+    }
+    .cg-tag {
+      display: none;
+    }
+    .cg-ico {
+      display: none;
+    }
+    .cg-star {
+      width: 1rem;
+      height: 1rem;
+      font-size: 0.55rem;
+    }
+  }
+
+  @media (max-width: 46rem) {
+    .cg-report {
+      position: static;
+    }
+    .cg-board {
+      grid-template-columns: 1fr;
+      gap: 1.4rem;
+    }
+    .cg-links {
+      display: none;
+    }
+    .cg-controls {
+      gap: 0.7rem;
+    }
+    .cg-ctl input[type='range'] {
+      width: 70px;
+    }
+    .cg-r-nums {
+      gap: 1rem;
+    }
+  }
+</style>
