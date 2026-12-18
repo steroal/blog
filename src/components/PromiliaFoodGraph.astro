@@ -2,6 +2,7 @@
 import { crops, ings, fdish } from '../data/promilia-foodchain';
 import { dishes } from '../data/promilia-food';
 import { profit } from '../data/promilia-profit';
+import { foodMatIcon } from '../data/promilia-food-icons';
 
 const nodes = [
   ...crops.map((c) => ({ name: c.name, kind: 'crop' as const, sub: `${c.min} 分钟 · 收 ${c.per}` })),
@@ -10,6 +11,11 @@ const nodes = [
   { name: '投食点', kind: 'point' as const, sub: '肉' },
   { name: '林果园', kind: 'point' as const, sub: '野果' },
 ];
+
+const nodeNames = new Set(nodes.map((n) => n.name));
+// 尘石已经在右列作为材料节点出现（盐的原料），中列不再重复列一遍
+const ingList = ings.filter((x) => !nodeNames.has(x.name));
+const pointGlyph: Record<string, string> = { 呱呱小铺: '店', 投食点: '肉', 林果园: '果' };
 
 const iconOf = new Map(dishes.map((d) => [d.name, d.icon]));
 
@@ -28,14 +34,32 @@ const payload = {
 };
 ---
 
-<div class="fg not-content" id="fgRoot">
+<div class="fg not-content" id="fgRoot" data-mode="fwd">
   <p class="fg-assume">
     固定按星识 60 级、心得全满、每类采集建筑各 1 座估算。作物右侧的「一块田日产」= 1440 分钟 ÷ 成熟时间 × 每株收获数。
   </p>
 
-  <div class="fg-report" id="fgReport">
-    <p class="fg-hint">点一道料理：中间列出它的食材，右边连到作物或产出点，这里显示它的价钱和利润。</p>
+  <div class="fg-tools">
+    <div class="fg-mode" role="group" aria-label="连线方向">
+      <button class="fg-mode-btn is-on" type="button" data-mode="fwd" aria-pressed="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 4v15" />
+          <path d="m6 13 6 6 6-6" />
+        </svg>
+        <span>正向</span>
+      </button>
+      <button class="fg-mode-btn" type="button" data-mode="rev" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20V5" />
+          <path d="m6 11 6-6 6 6" />
+        </svg>
+        <span>反向</span>
+      </button>
+    </div>
+    <p class="fg-hint" id="fgHint">正向：点一道料理，向下连出它的食材和作物，并标出单份用量。</p>
   </div>
+
+  <div class="fg-report" id="fgReport"></div>
 
   <div class="fg-board" id="fgBoard">
     <svg class="fg-links" id="fgLinks" aria-hidden="true"></svg>
@@ -61,15 +85,21 @@ const payload = {
     </section>
 
     <section class="fg-col fg-col-2">
-      <h3 class="fg-h">食材 <em>{ings.length}</em></h3>
+      <h3 class="fg-h">食材 <em>{ingList.length}</em></h3>
       <ul class="fg-list">
         {
-          ings.map((x) => (
+          ingList.map((x) => (
             <li>
-              <div class="fg-node fg-ing" data-ing={x.name}>
+              <button type="button" class="fg-node fg-ing" data-ing={x.name} aria-pressed="false" tabindex="-1">
+                {foodMatIcon[x.name] ? (
+                  <img class="fg-ico" src={foodMatIcon[x.name]} alt="" width="22" height="22" loading="lazy" />
+                ) : (
+                  <span class="fg-pico" aria-hidden="true">{x.name.slice(0, 1)}</span>
+                )}
                 <span class="fg-n">{x.name}</span>
+                <span class="fg-qty" data-qty={x.name} />
                 <span class="fg-tag">{x.fac}</span>
-              </div>
+              </button>
             </li>
           ))
         }
@@ -82,10 +112,16 @@ const payload = {
         {
           nodes.map((x) => (
             <li>
-              <div class="fg-node fg-src" data-node={x.name}>
+              <button type="button" class="fg-node fg-src" data-node={x.name} data-kind={x.kind} aria-pressed="false" tabindex="-1">
+                {foodMatIcon[x.name] ? (
+                  <img class="fg-ico" src={foodMatIcon[x.name]} alt="" width="22" height="22" loading="lazy" />
+                ) : (
+                  <span class="fg-pico" aria-hidden="true">{pointGlyph[x.name] ?? '·'}</span>
+                )}
                 <span class="fg-n">{x.name}</span>
-                <span class="fg-tag">{x.sub}</span>
-              </div>
+                <span class="fg-qty" data-qty={x.name} />
+                <span class="fg-tag" title={x.sub}>{x.sub}</span>
+              </button>
             </li>
           ))
         }
@@ -100,6 +136,7 @@ const payload = {
   type Mat = { n: string; q: number; k: 'i' | 'c' };
   type D = {
     name: string;
+    icon: string;
     star: string;
     price: number;
     mats: Mat[];
@@ -107,21 +144,42 @@ const payload = {
   };
   type Ing = { name: string; fac: string; src: string; q: number };
   type Nd = { name: string; kind: 'crop' | 'point'; sub: string };
+  type Crop = { name: string; seed: number; min: number; per: number };
+  type Mode = 'fwd' | 'rev';
+  type RevSel = { kind: 'ing' | 'node'; name: string };
+  type RevGroup = { label: string; dishes: D[] };
+  type Rev = {
+    kind: 'ing' | 'node';
+    name: string;
+    role: string;
+    sub: string;
+    ings: Set<string>;
+    nodes: Set<string>;
+    dishes: Set<string>;
+    groups: RevGroup[];
+  };
 
   const dataEl = document.getElementById('fgData');
   const root = document.getElementById('fgRoot');
   if (dataEl && root) {
-    const P: { dishes: D[]; ings: Ing[]; nodes: Nd[] } = JSON.parse(dataEl.textContent || '{}');
+    const P: { dishes: D[]; ings: Ing[]; nodes: Nd[]; crops: Crop[] } = JSON.parse(dataEl.textContent || '{}');
     const dishRows = Array.from(root.querySelectorAll<HTMLElement>('.fg-dish'));
     const ingRows = Array.from(root.querySelectorAll<HTMLElement>('.fg-ing'));
     const nodeRows = Array.from(root.querySelectorAll<HTMLElement>('.fg-src'));
+    const modeBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('.fg-mode-btn'));
     const board = document.getElementById('fgBoard')!;
     const svg = document.getElementById('fgLinks') as unknown as SVGSVGElement;
     const report = document.getElementById('fgReport')!;
+    const hint = document.getElementById('fgHint')!;
 
     const ingMap = new Map(P.ings.map((x) => [x.name, x]));
     const dishMap = new Map(P.dishes.map((d) => [d.name, d]));
+    const nodeMap = new Map(P.nodes.map((n) => [n.name, n]));
+    const cropMap = new Map(P.crops.map((c) => [c.name, c]));
+
+    let mode: Mode = 'fwd';
     let active = P.dishes[0]?.name ?? '';
+    let revSel: RevSel | null = null;
 
     const el = (tag: string, cls?: string, text?: string) => {
       const n = document.createElement(tag);
@@ -130,7 +188,10 @@ const payload = {
       return n;
     };
 
-    const linkSets = (d: D) => {
+    const rowOf = (rows: HTMLElement[], attr: 'dish' | 'ing' | 'node', name: string) =>
+      rows.find((x) => x.dataset[attr] === name);
+
+    const fwdSets = (d: D) => {
       const ingSet = new Set<string>();
       const nodeSet = new Set<string>();
       for (const m of d.mats) {
@@ -143,22 +204,164 @@ const payload = {
       return { ingSet, nodeSet };
     };
 
-    const paint = (d: D | null, ingSet: Set<string>, nodeSet: Set<string>) => {
+    /** 反向查询：点食材/半成品或材料，算出向上（料理）和向下（来源）要亮起的节点 */
+    const revInfo = (kind: 'ing' | 'node', name: string): Rev => {
+      const ings = new Set<string>();
+      const nodes = new Set<string>();
+      const groups: RevGroup[] = [];
+      let role = '食材';
+      let sub = '';
+
+      if (kind === 'ing') {
+        const g = ingMap.get(name);
+        ings.add(name);
+        if (g) {
+          nodes.add(g.src);
+          if (g.fac === '磨坊') {
+            role = '半成品';
+            sub = `${g.fac} · ${g.q} 份${g.src} → 1 份${g.name}`;
+          } else {
+            role = '食材';
+            sub = `${g.fac}产出`;
+          }
+        }
+        const list = P.dishes.filter((d) => d.mats.some((m) => m.k === 'i' && m.n === name));
+        if (list.length) groups.push({ label: '会用到它的料理', dishes: list });
+        return { kind, name, role, sub, ings, nodes, dishes: new Set(list.map((d) => d.name)), groups };
+      }
+
+      const nd = nodeMap.get(name);
+      nodes.add(name);
+      const derived = P.ings.filter((g) => g.src === name && g.name !== name);
+      const derivedNames = new Set(derived.map((g) => g.name));
+      derived.forEach((g) => ings.add(g.name));
+
+      const direct = P.dishes.filter((d) => d.mats.some((m) => m.k === 'c' && m.n === name));
+      const via = P.dishes.filter((d) => d.mats.some((m) => m.k === 'i' && derivedNames.has(m.n)));
+
+      const c = cropMap.get(name);
+      if (nd?.kind === 'crop' && c) {
+        role = '作物';
+        sub =
+          `${c.min} 分钟成熟 · 一块田收 ${c.per}` +
+          (derived.length ? ` · 磨成${derived.map((g) => g.name).join('、')}` : '');
+      } else if (name === '尘石') {
+        role = '矿物';
+        sub = `矿场产出 · ${derived.map((g) => g.name).join('、') || '—'}的原料`;
+      } else {
+        role = '产出点';
+        sub = derived.length ? `产出 ${derived.map((g) => g.name).join('、')}` : (nd?.sub ?? '');
+      }
+
+      if (direct.length) groups.push({ label: '直接入菜', dishes: direct });
+      if (via.length) {
+        groups.push({
+          label: derived.length === 1 ? `经 ${derived[0].name} 入菜` : `经 ${derived.length} 种食材入菜`,
+          dishes: via,
+        });
+      }
+      const all = new Set<string>();
+      direct.forEach((d) => all.add(d.name));
+      via.forEach((d) => all.add(d.name));
+      return { kind, name, role, sub, ings, nodes, dishes: all, groups };
+    };
+
+    const clearQty = () => {
+      root.querySelectorAll<HTMLElement>('[data-qty]').forEach((n) => {
+        n.textContent = '';
+        n.removeAttribute('title');
+      });
+    };
+
+    /** 正向才标用量：食材写菜谱直接用量，作物写折算后的单份总耗 */
+    const applyQty = (d: D) => {
+      clearQty();
+      const ingQty = new Map<string, number>();
+      const nodeQty = new Map<string, number>();
+      for (const m of d.mats) {
+        if (m.k === 'i') {
+          ingQty.set(m.n, (ingQty.get(m.n) ?? 0) + m.q);
+          const ing = ingMap.get(m.n);
+          if (ing && ing.q > 0 && nodeMap.has(ing.src)) {
+            nodeQty.set(ing.src, (nodeQty.get(ing.src) ?? 0) + m.q * ing.q);
+          }
+        } else {
+          nodeQty.set(m.n, (nodeQty.get(m.n) ?? 0) + m.q);
+        }
+      }
+      ingRows.forEach((r) => {
+        const slot = r.querySelector<HTMLElement>('[data-qty]');
+        const q = ingQty.get(r.dataset.ing || '');
+        if (slot && q != null) {
+          slot.textContent = `×${q}`;
+          slot.title = `这道菜单份要 ${q} 份`;
+        }
+      });
+      nodeRows.forEach((r) => {
+        const slot = r.querySelector<HTMLElement>('[data-qty]');
+        const q = nodeQty.get(r.dataset.node || '');
+        if (slot && q != null) {
+          slot.textContent = `×${q}`;
+          slot.title = '按单份料理折算成这种材料的总耗';
+        }
+      });
+    };
+
+    const paintFwd = (d: D, ingSet: Set<string>, nodeSet: Set<string>) => {
       dishRows.forEach((r) => {
-        const on = !!d && r.dataset.dish === d.name;
+        const on = r.dataset.dish === d.name;
         r.classList.toggle('is-on', on);
-        r.classList.toggle('is-dim', !!d && !on);
+        r.classList.toggle('is-dim', !on);
+        r.classList.toggle('is-sel', on);
         r.setAttribute('aria-pressed', on ? 'true' : 'false');
+        r.removeAttribute('title');
       });
       ingRows.forEach((r) => {
         const on = ingSet.has(r.dataset.ing || '');
         r.classList.toggle('is-on', on);
-        r.classList.toggle('is-dim', !!d && !on);
+        r.classList.toggle('is-dim', !on);
+        r.classList.remove('is-sel');
+        r.setAttribute('aria-pressed', 'false');
+        r.removeAttribute('title');
       });
       nodeRows.forEach((r) => {
         const on = nodeSet.has(r.dataset.node || '');
         r.classList.toggle('is-on', on);
-        r.classList.toggle('is-dim', !!d && !on);
+        r.classList.toggle('is-dim', !on);
+        r.classList.remove('is-sel');
+        r.setAttribute('aria-pressed', 'false');
+        r.removeAttribute('title');
+      });
+      applyQty(d);
+    };
+
+    const paintRev = (info: Rev) => {
+      clearQty();
+      dishRows.forEach((r) => {
+        const on = info.dishes.has(r.dataset.dish || '');
+        r.classList.toggle('is-on', on);
+        r.classList.toggle('is-dim', !on);
+        r.classList.remove('is-sel');
+        r.setAttribute('aria-pressed', 'false');
+        r.title = '点一下切回正向，看这道菜的配方';
+      });
+      ingRows.forEach((r) => {
+        const on = info.ings.has(r.dataset.ing || '');
+        const sel = info.kind === 'ing' && info.name === r.dataset.ing;
+        r.classList.toggle('is-on', on);
+        r.classList.toggle('is-dim', !on);
+        r.classList.toggle('is-sel', sel);
+        r.setAttribute('aria-pressed', sel ? 'true' : 'false');
+        r.removeAttribute('title');
+      });
+      nodeRows.forEach((r) => {
+        const on = info.nodes.has(r.dataset.node || '');
+        const sel = info.kind === 'node' && info.name === r.dataset.node;
+        r.classList.toggle('is-on', on);
+        r.classList.toggle('is-dim', !on);
+        r.classList.toggle('is-sel', sel);
+        r.setAttribute('aria-pressed', sel ? 'true' : 'false');
+        r.removeAttribute('title');
       });
     };
 
@@ -167,15 +370,13 @@ const payload = {
       return { x: (side === 'right' ? r.right : r.left) - b.left, y: r.top - b.top + r.height / 2 };
     };
 
-    const draw = (d: D, ingSet: Set<string>) => {
+    const draw = () => {
       const b = board.getBoundingClientRect();
       svg.setAttribute('width', String(b.width));
       svg.setAttribute('height', String(b.height));
       svg.setAttribute('viewBox', `0 0 ${b.width} ${b.height}`);
       svg.replaceChildren();
 
-      const row = dishRows.find((x) => x.dataset.dish === d.name);
-      if (!row) return;
       const ns = 'http://www.w3.org/2000/svg';
       const add = (a: { x: number; y: number }, z: { x: number; y: number }, kind: string) => {
         const p = document.createElementNS(ns, 'path');
@@ -184,26 +385,56 @@ const payload = {
         p.setAttribute('class', `fg-line ${kind}`);
         svg.appendChild(p);
       };
+      const linkDishIng = (dishName: string, ingName: string, kind = 'lvl1') => {
+        const dr = rowOf(dishRows, 'dish', dishName);
+        const ir = rowOf(ingRows, 'ing', ingName);
+        if (dr && ir) add(anchor(dr, 'right', b), anchor(ir, 'left', b), kind);
+      };
+      const linkDishNode = (dishName: string, nodeName: string, kind = 'lvl1 direct') => {
+        const dr = rowOf(dishRows, 'dish', dishName);
+        const nr = rowOf(nodeRows, 'node', nodeName);
+        if (dr && nr) add(anchor(dr, 'right', b), anchor(nr, 'left', b), kind);
+      };
+      const linkIngNode = (ingName: string, nodeName: string, kind = 'lvl2') => {
+        const ir = rowOf(ingRows, 'ing', ingName);
+        const nr = rowOf(nodeRows, 'node', nodeName);
+        if (ir && nr) add(anchor(ir, 'right', b), anchor(nr, 'left', b), kind);
+      };
 
-      const a0 = anchor(row, 'right', b);
-      for (const m of d.mats) {
-        if (m.k === 'i') {
-          const t = ingRows.find((x) => x.dataset.ing === m.n);
-          if (t) add(a0, anchor(t, 'left', b), 'lvl1');
-        } else {
-          const t = nodeRows.find((x) => x.dataset.node === m.n);
-          if (t) add(a0, anchor(t, 'left', b), 'lvl1 direct');
+      if (mode === 'fwd') {
+        const d = dishMap.get(active);
+        if (!d) return;
+        for (const m of d.mats) {
+          if (m.k === 'i') linkDishIng(d.name, m.n);
+          else linkDishNode(d.name, m.n);
         }
+        for (const name of fwdSets(d).ingSet) {
+          const ing = ingMap.get(name);
+          if (ing) linkIngNode(name, ing.src, 'lvl2');
+        }
+        return;
       }
-      for (const name of ingSet) {
-        const ing = ingMap.get(name);
-        const src = ing ? nodeRows.find((x) => x.dataset.node === ing.src) : null;
-        const from = ingRows.find((x) => x.dataset.ing === name);
-        if (src && from) add(anchor(from, 'right', b), anchor(src, 'left', b), 'lvl2');
+
+      if (!revSel) return;
+      const info = revInfo(revSel.kind, revSel.name);
+      if (revSel.kind === 'ing') {
+        for (const dName of info.dishes) linkDishIng(dName, revSel.name);
+        const g = ingMap.get(revSel.name);
+        if (g) linkIngNode(revSel.name, g.src, g.fac === '磨坊' ? 'lvl2' : 'lvl2 direct');
+      } else {
+        for (const dName of info.dishes) {
+          const d = dishMap.get(dName);
+          if (!d) continue;
+          for (const m of d.mats) {
+            if (m.k === 'i' && info.ings.has(m.n)) linkDishIng(dName, m.n);
+            else if (m.k === 'c' && m.n === revSel.name) linkDishNode(dName, m.n);
+          }
+        }
+        for (const gName of info.ings) linkIngNode(gName, revSel.name, 'lvl2');
       }
     };
 
-    const renderReport = (d: D) => {
+    const renderDishReport = (d: D) => {
       report.replaceChildren();
       const head = el('div', 'fg-r-head');
       const t = el('div', 'fg-r-title');
@@ -236,29 +467,201 @@ const payload = {
       report.appendChild(el('p', 'fg-r-why', cap));
     };
 
-    const select = (name: string) => {
-      const d = dishMap.get(name);
-      if (!d) return;
-      active = name;
-      const { ingSet, nodeSet } = linkSets(d);
-      paint(d, ingSet, nodeSet);
-      renderReport(d);
-      const out = root.querySelector<HTMLElement>(`[data-out="${CSS.escape(name)}"]`);
-      if (out) out.textContent = d.pf ? `${Math.round(d.pf.daily).toLocaleString()}/天` : '';
-      requestAnimationFrame(() => draw(d, ingSet));
+    const renderRevReport = (info: Rev) => {
+      report.replaceChildren();
+      const head = el('div', 'fg-r-head');
+      const t = el('div', 'fg-r-title');
+      const title = el('b');
+      const selRow = info.kind === 'ing' ? rowOf(ingRows, 'ing', info.name) : rowOf(nodeRows, 'node', info.name);
+      const iconSrc = selRow?.querySelector('img')?.getAttribute('src');
+      if (iconSrc) {
+        const img = document.createElement('img');
+        img.src = iconSrc;
+        img.alt = '';
+        img.width = 22;
+        img.height = 22;
+        title.appendChild(img);
+      } else {
+        const glyph = selRow?.querySelector('.fg-pico')?.textContent?.trim();
+        if (glyph) {
+          const badge = el('span', 'fg-pico', glyph);
+          badge.setAttribute('aria-hidden', 'true');
+          title.appendChild(badge);
+        }
+      }
+      title.appendChild(document.createTextNode(info.name));
+      title.appendChild(el('span', 'fg-role', info.role));
+      t.append(title, el('span', 'fg-r-sub', info.sub));
+      head.appendChild(t);
+
+      const nums = el('div', 'fg-r-nums');
+      const mk = (label: string, val: string, cls = '') => {
+        const x = el('div', `fg-r-num ${cls}`);
+        x.append(el('b', '', val), el('span', '', label));
+        return x;
+      };
+      if (info.kind === 'ing') {
+        const g = ingMap.get(info.name);
+        nums.append(
+          mk('用在', `${info.dishes.size} 道料理`, 'is-main'),
+          mk('来源', [...info.nodes][0] ?? '—'),
+          mk('获取', g?.fac ?? '—'),
+        );
+      } else {
+        const directCount = info.groups.find((g) => g.label === '直接入菜')?.dishes.length ?? 0;
+        nums.append(mk('可做', `${info.dishes.size} 道料理`, 'is-main'), mk('直接入菜', `${directCount} 道`));
+        if (info.ings.size) nums.append(mk('加工成', `${info.ings.size} 种食材`));
+      }
+      head.appendChild(nums);
+      report.appendChild(head);
+
+      const shown = info.groups.filter((g) => g.dishes.length);
+      if (shown.length) {
+        const wrap = el('div', 'fg-rev');
+        shown.forEach((grp) => {
+          const sec = el('div', 'fg-rev-sec');
+          const h = el('p', 'fg-rev-h');
+          h.append(
+            document.createTextNode(grp.label),
+            el('em', '', ` ${grp.dishes.length}`),
+            el('span', 'fg-rev-tip', '点菜名切回正向'),
+          );
+          const chips = el('div', 'fg-chips');
+          grp.dishes.forEach((d) => {
+            const chip = el('button', 'fg-chip') as HTMLButtonElement;
+            chip.type = 'button';
+            const star = el('span', 'fg-star', d.star);
+            star.dataset.s = d.star.slice(0, 1);
+            chip.appendChild(star);
+            const di = dishMap.get(d.name);
+            if (di?.icon) {
+              const ci = document.createElement('img');
+              ci.src = di.icon;
+              ci.alt = '';
+              ci.width = 18;
+              ci.height = 18;
+              chip.appendChild(ci);
+            }
+            chip.appendChild(el('span', 'fg-chip-n', d.name));
+            const viaNames =
+              info.kind === 'node'
+                ? d.mats.filter((m) => m.k === 'i' && info.ings.has(m.n)).map((m) => m.n)
+                : [];
+            chip.title =
+              `切回正向看「${d.name}」` +
+              (info.kind === 'node' && viaNames.length ? ` · 经 ${viaNames.join('、')}` : '');
+            chip.addEventListener('click', () => {
+              selectDish(d.name);
+              const dr = rowOf(dishRows, 'dish', d.name);
+              if (dr) {
+                dr.focus({ preventScroll: true });
+                dr.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+              }
+            });
+            chips.appendChild(chip);
+          });
+          sec.append(h, chips);
+          wrap.appendChild(sec);
+        });
+        report.appendChild(wrap);
+      } else {
+        report.appendChild(el('p', 'fg-r-why', '暂时没有料理用到它。'));
+      }
+
+      const whyText =
+        info.kind === 'ing'
+          ? `反向只连关系、不标数量：同一份${info.role}会被多道料理按各自的配方分走，用量对不上单一数字。`
+          : info.role === '作物'
+            ? '向上连到用这种作物加工出的食材和最终料理；同一份作物会分给多道菜、用量各不相同，所以不标数量。'
+            : '向上连到它供应出来的食材和最终料理；同一份材料会分给多道菜、用量各不相同，所以不标数量。';
+      report.appendChild(el('p', 'fg-r-why', whyText));
     };
 
-    dishRows.forEach((r) => r.addEventListener('click', () => select(r.dataset.dish || '')));
-
-    if (active) select(active);
-
     let raf = 0;
+    const scheduleDraw = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(draw);
+    };
+
+    const syncModeUI = () => {
+      root.dataset.mode = mode;
+      modeBtns.forEach((b) => {
+        const on = (b.dataset.mode || 'fwd') === mode;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      [...ingRows, ...nodeRows].forEach((r) => {
+        if (mode === 'rev') r.removeAttribute('tabindex');
+        else r.setAttribute('tabindex', '-1');
+      });
+      hint.textContent =
+        mode === 'fwd'
+          ? '正向：点一道料理，向下连出它的食材和作物，并标出单份用量。'
+          : '反向：点食材或材料，向上连到会用到它的料理、向下连到它的来源；多道菜共用一份料，不标数量。';
+    };
+
+    const selectDish = (name: string) => {
+      const d = dishMap.get(name);
+      if (!d) return;
+      mode = 'fwd';
+      active = name;
+      syncModeUI();
+      const { ingSet, nodeSet } = fwdSets(d);
+      paintFwd(d, ingSet, nodeSet);
+      renderDishReport(d);
+      root.querySelectorAll<HTMLElement>('[data-out]').forEach((n) => (n.textContent = ''));
+      const out = root.querySelector<HTMLElement>(`[data-out="${CSS.escape(name)}"]`);
+      if (out) out.textContent = d.pf ? `${Math.round(d.pf.daily).toLocaleString()}/天` : '';
+      scheduleDraw();
+    };
+
+    const selectRev = (kind: 'ing' | 'node', name: string) => {
+      mode = 'rev';
+      revSel = { kind, name };
+      syncModeUI();
+      const info = revInfo(kind, name);
+      paintRev(info);
+      renderRevReport(info);
+      root.querySelectorAll<HTMLElement>('[data-out]').forEach((n) => (n.textContent = ''));
+      scheduleDraw();
+    };
+
+    const setMode = (next: Mode) => {
+      if (next === mode) return;
+      if (next === 'fwd') {
+        selectDish(active || P.dishes[0]?.name || '');
+        return;
+      }
+      // 进反向时：优先沿用上次点过的材料/食材，否则从当前料理的第一种食材接手
+      let target = revSel;
+      if (!target) {
+        const d = dishMap.get(active);
+        const firstIng = d?.mats.find((m) => m.k === 'i')?.n;
+        if (firstIng && ingRows.some((r) => r.dataset.ing === firstIng)) target = { kind: 'ing', name: firstIng };
+        else if (ingRows[0]) target = { kind: 'ing', name: ingRows[0].dataset.ing || '' };
+      }
+      if (target) selectRev(target.kind, target.name);
+    };
+
+    dishRows.forEach((r) => r.addEventListener('click', () => selectDish(r.dataset.dish || '')));
+    ingRows.forEach((r) =>
+      r.addEventListener('click', () => {
+        if (mode === 'rev') selectRev('ing', r.dataset.ing || '');
+      }),
+    );
+    nodeRows.forEach((r) =>
+      r.addEventListener('click', () => {
+        if (mode === 'rev') selectRev('node', r.dataset.node || '');
+      }),
+    );
+    modeBtns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode === 'rev' ? 'rev' : 'fwd')));
+
+    syncModeUI();
+    if (active) selectDish(active);
+
     const redraw = () => {
       cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const d = dishMap.get(active);
-        if (d) draw(d, linkSets(d).ingSet);
-      });
+      raf = requestAnimationFrame(draw);
     };
     window.addEventListener('resize', redraw);
     if ('ResizeObserver' in window) new ResizeObserver(redraw).observe(board);
@@ -282,19 +685,81 @@ const payload = {
     color: var(--sl-color-gray-3);
   }
 
+  /* ---------- 方向切换 ---------- */
+  .fg-tools {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+  }
+
+  .fg-mode {
+    flex: none;
+    display: inline-flex;
+    align-items: stretch;
+    gap: 0.15rem;
+    padding: 0.18rem;
+    border-radius: 12px;
+    border: 1px solid var(--sl-color-hairline-light);
+    background: var(--sl-color-bg-nav);
+  }
+
+  .fg-mode-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.32rem;
+    padding: 0.34rem 0.68rem;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    font: inherit;
+    font-size: 0.8rem;
+    line-height: 1.2;
+    color: var(--sl-color-gray-3);
+    cursor: pointer;
+    transition: background-color 0.18s ease, color 0.18s ease;
+  }
+
+  .fg-mode-btn svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+  }
+
+  .fg-mode-btn:hover {
+    color: var(--sl-color-text);
+    background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
+  }
+
+  .fg-mode-btn.is-on {
+    color: var(--sl-color-accent);
+    background: color-mix(in srgb, var(--sl-color-accent) 12%, transparent);
+    font-weight: 650;
+  }
+
+  .fg-mode-btn:focus-visible,
+  .fg-node:focus-visible,
+  .fg-chip:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--sl-color-accent) 55%, transparent);
+    outline-offset: 1px;
+  }
+
+  .fg-hint {
+    margin: 0;
+    flex: 1;
+    min-width: 12rem;
+    font-size: 0.78rem;
+    line-height: 1.75;
+    color: var(--sl-color-gray-3);
+  }
+
   .fg-report {
     margin-bottom: 1rem;
     padding: 0.8rem 1rem 0.75rem;
     border-radius: 13px;
     border: 1px solid var(--sl-color-hairline-light);
     background: var(--sl-color-bg-nav);
-  }
-
-  .fg-hint {
-    margin: 0;
-    font-size: 0.8rem;
-    line-height: 1.8;
-    color: var(--sl-color-gray-3);
   }
 
   .fg-r-head {
@@ -306,14 +771,39 @@ const payload = {
     margin-bottom: 0.45rem;
   }
 
+  .fg-r-title {
+    min-width: 0;
+  }
+
   .fg-r-title b {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 0.38rem;
     font-size: 0.98rem;
     font-weight: 680;
     color: var(--sl-color-text);
   }
 
+  .fg-r-title b img {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
+  }
+
+  .fg-role {
+    flex: none;
+    padding: 0.06rem 0.4rem;
+    border-radius: 5px;
+    font-size: 0.66rem;
+    font-weight: 600;
+    color: var(--sl-color-accent);
+    background: color-mix(in srgb, var(--sl-color-accent) 12%, transparent);
+  }
+
   .fg-r-sub {
+    display: block;
+    margin-top: 0.14rem;
     font-size: 0.72rem;
     line-height: 1.6;
     color: var(--sl-color-gray-3);
@@ -355,6 +845,80 @@ const payload = {
     color: var(--sl-color-gray-3);
   }
 
+  /* ---------- 反向结果 ---------- */
+  .fg-rev {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    margin: 0.2rem 0 0.55rem;
+  }
+
+  .fg-rev-h {
+    display: flex;
+    align-items: baseline;
+    gap: 0.25rem;
+    margin: 0 0 0.32rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--sl-color-gray-3);
+  }
+
+  .fg-rev-h em {
+    font-style: normal;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.6;
+  }
+
+  .fg-rev-tip {
+    margin-left: auto;
+    font-size: 0.64rem;
+    font-weight: 400;
+    letter-spacing: 0;
+    color: var(--sl-color-gray-4);
+  }
+
+  .fg-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.32rem;
+  }
+
+  .fg-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.2rem 0.48rem 0.2rem 0.3rem;
+    border-radius: 8px;
+    border: 1px solid var(--sl-color-hairline-light);
+    background: transparent;
+    font: inherit;
+    font-size: 0.74rem;
+    line-height: 1.4;
+    color: var(--sl-color-text);
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+  }
+
+  .fg-chip:hover {
+    border-color: color-mix(in srgb, var(--sl-color-accent) 45%, transparent);
+    background: color-mix(in srgb, var(--sl-color-accent) 8%, transparent);
+    color: var(--sl-color-accent);
+  }
+
+  .fg-chip img {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    object-fit: contain;
+  }
+
+  .fg-chip-n {
+    white-space: nowrap;
+  }
+
+  /* ---------- 三列棋盘 ---------- */
   .fg-board {
     position: relative;
     display: grid;
@@ -432,7 +996,9 @@ const payload = {
     border: 1px solid transparent;
     background: transparent;
     font: inherit;
+    color: inherit;
     text-align: left;
+    cursor: default;
     transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.2s ease;
   }
 
@@ -441,6 +1007,16 @@ const payload = {
   }
 
   .fg-dish:hover {
+    background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
+  }
+
+  .fg[data-mode='rev'] .fg-ing,
+  .fg[data-mode='rev'] .fg-src {
+    cursor: pointer;
+  }
+
+  .fg[data-mode='rev'] .fg-ing:not(.is-dim):hover,
+  .fg[data-mode='rev'] .fg-src:not(.is-dim):hover {
     background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
   }
 
@@ -504,8 +1080,55 @@ const payload = {
     object-fit: contain;
   }
 
-  .fg-tag {
+  /* 产出点没有物品缩略图，用首字小徽章占位，保持三列行高对齐 */
+  .fg-pico {
     flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    font-size: 0.62rem;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--sl-color-gray-3);
+    background: color-mix(in srgb, var(--sl-color-gray-4) 12%, transparent);
+  }
+
+  .fg-src[data-node='呱呱小铺'] .fg-pico {
+    color: #b4791a;
+    background: color-mix(in srgb, #d99a2b 16%, transparent);
+  }
+  .fg-src[data-node='投食点'] .fg-pico {
+    color: #c05a2e;
+    background: color-mix(in srgb, #e06a38 14%, transparent);
+  }
+  .fg-src[data-node='林果园'] .fg-pico {
+    color: #4b8a4b;
+    background: color-mix(in srgb, #5aa85a 14%, transparent);
+  }
+  :root[data-theme='dark'] .fg-src[data-node='呱呱小铺'] .fg-pico {
+    color: #e8b75c;
+  }
+  :root[data-theme='dark'] .fg-src[data-node='投食点'] .fg-pico {
+    color: #f0956a;
+  }
+  :root[data-theme='dark'] .fg-src[data-node='林果园'] .fg-pico {
+    color: #8fd08f;
+  }
+
+  .fg-qty {
+    flex: none;
+    font-size: 0.68rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    color: var(--sl-color-accent);
+  }
+
+  .fg-tag {
+    flex: 0 1 auto;
+    min-width: 2.2rem;
     font-size: 0.62rem;
     color: var(--sl-color-gray-4);
     white-space: nowrap;
@@ -519,17 +1142,62 @@ const payload = {
     border-color: color-mix(in srgb, var(--sl-color-accent) 32%, transparent);
   }
 
-  .fg-dish.is-on {
-    border-color: color-mix(in srgb, var(--sl-color-accent) 52%, transparent);
+  .fg-node.is-sel {
+    border-color: color-mix(in srgb, var(--sl-color-accent) 58%, transparent);
+    background: color-mix(in srgb, var(--sl-color-accent) 12%, transparent);
   }
 
-  .fg-dish.is-on .fg-n {
+  .fg-dish.is-on .fg-n,
+  .fg-ing.is-sel .fg-n,
+  .fg-src.is-sel .fg-n {
     color: var(--sl-color-accent);
     font-weight: 650;
   }
 
   .fg-node.is-dim {
     opacity: 0.32;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .fg-node,
+    .fg-mode-btn,
+    .fg-chip {
+      transition: none;
+    }
+  }
+
+  /* 带侧栏的中等宽度（≈800~1150px）内容区只有 460~740px，三列收紧一档，别让名字被挤没 */
+  @media (max-width: 72rem) {
+    .fg-board {
+      gap: 0.9rem;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .fg-node {
+      gap: 0.22rem;
+      padding: 0.26rem 0.35rem;
+    }
+    .fg-ico,
+    .fg-pico {
+      width: 18px;
+      height: 18px;
+    }
+    .fg-pico {
+      border-radius: 5px;
+      font-size: 0.56rem;
+    }
+    .fg-n {
+      font-size: 0.72rem;
+    }
+    .fg-qty {
+      font-size: 0.62rem;
+    }
+    .fg-tag {
+      max-width: 5.4rem;
+      font-size: 0.58rem;
+    }
+    .fg-out {
+      display: none;
+    }
   }
 
   @media (max-width: 46rem) {
@@ -539,6 +1207,10 @@ const payload = {
     }
     .fg-links {
       display: none;
+    }
+    .fg-mode-btn {
+      padding: 0.32rem 0.56rem;
+      font-size: 0.76rem;
     }
   }
 </style>
