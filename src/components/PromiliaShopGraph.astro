@@ -10,6 +10,18 @@ const starOf = (s: string) => parseInt(s, 10) || 0;
 // 商品列按星级从高到低排（5 → 2星），同星保持原顺序
 const goodsSorted = [...goods].sort((a, b) => starOf(b.star) - starOf(a.star));
 
+// 半成品和材料也有稀有度（空铁锭 / 空铁矿 4 星最高），同样按星级从高到低排
+const semiOrder = [...semis].sort((a, b) => b.star - a.star);
+
+const usedRaws = Array.from(
+  new Set(goods.flatMap((g) => g.materials.map((m) => m.name)).filter((n) => rawNames.has(n))),
+);
+
+// 材料列：先按稀有度从高到低；同星时「商品直接用到」的排前面，再保持原顺序
+const rawOrder = [...raws].sort(
+  (a, b) => b.star - a.star || Number(usedRaws.includes(b.name)) - Number(usedRaws.includes(a.name)),
+);
+
 const payload = {
   goods: goodsSorted.map((g) => ({
     name: g.name,
@@ -22,19 +34,9 @@ const payload = {
       k: rawNames.has(m.name) ? 'r' : 's',
     })),
   })),
-  semis: semis.map((s) => ({ name: s.name, facility: s.facility, time: s.time, cost: s.cost })),
-  raws,
+  semis: semiOrder.map((s) => ({ name: s.name, star: s.star, facility: s.facility, time: s.time, cost: s.cost })),
+  raws: rawOrder,
 };
-
-const usedRaws = Array.from(
-  new Set(goods.flatMap((g) => g.materials.map((m) => m.name)).filter((n) => rawNames.has(n))),
-);
-
-// 第三列：所有原材料，但「商品直接用到的」排在前面
-const rawOrder = [
-  ...raws.filter((r) => usedRaws.includes(r.name)),
-  ...raws.filter((r) => !usedRaws.includes(r.name)),
-];
 ---
 
 <div class="cg not-content" id="cgRoot">
@@ -71,10 +73,10 @@ const rawOrder = [
     </section>
 
     <section class="cg-col cg-col-2">
-      <h3 class="cg-h">半成品 <em>{semis.length}</em></h3>
+      <h3 class="cg-h">半成品 <em>{semiOrder.length}</em></h3>
       <ul class="cg-list">
         {
-          semis.map((s) => (
+          semiOrder.map((s) => (
             <li>
               <div class="cg-node cg-semi" data-semi={s.name}>
                 {craftIcon[s.name] ? (
