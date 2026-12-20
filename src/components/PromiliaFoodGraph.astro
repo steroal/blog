@@ -19,8 +19,12 @@ const pointGlyph: Record<string, string> = { 呱呱小铺: '店', 投食点: '�
 
 const iconOf = new Map(dishes.map((d) => [d.name, d.icon]));
 
+const starOf = (s: string) => parseInt(s, 10) || 0;
+// 左列按星级从高到低排（5 → 2星），同星保持原顺序
+const fdishSorted = [...fdish].sort((a, b) => starOf(b.star) - starOf(a.star));
+
 const payload = {
-  dishes: fdish.map((d) => ({
+  dishes: fdishSorted.map((d) => ({
     name: d.name,
     icon: iconOf.get(d.name) ?? '',
     star: d.star,
@@ -65,10 +69,10 @@ const payload = {
     <svg class="fg-links" id="fgLinks" aria-hidden="true"></svg>
 
     <section class="fg-col fg-col-1">
-      <h3 class="fg-h">料理 <em>{fdish.length}</em></h3>
+      <h3 class="fg-h">料理 <em>{fdishSorted.length}</em></h3>
       <ul class="fg-list">
         {
-          fdish.map((d) => (
+          fdishSorted.map((d) => (
             <li>
               <button type="button" class="fg-node fg-dish" data-dish={d.name} aria-pressed="false">
                 <span class="fg-star" data-s={d.star.slice(0, 1)}>{d.star}</span>

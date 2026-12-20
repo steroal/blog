@@ -6,8 +6,12 @@ import { craftIcon } from '../data/promilia-icons';
 const rawNames = new Set(raws.map((r) => r.name));
 const semiNames = new Set(semis.map((s) => s.name));
 
+const starOf = (s: string) => parseInt(s, 10) || 0;
+// 商品列按星级从高到低排（5 → 2星），同星保持原顺序
+const goodsSorted = [...goods].sort((a, b) => starOf(b.star) - starOf(a.star));
+
 const payload = {
-  goods: goods.map((g) => ({
+  goods: goodsSorted.map((g) => ({
     name: g.name,
     star: g.star,
     price: g.price,
@@ -47,10 +51,10 @@ const rawOrder = [
     <svg class="cg-links" id="cgLinks" aria-hidden="true"></svg>
 
     <section class="cg-col cg-col-1">
-      <h3 class="cg-h">商品 <em>{goods.length}</em></h3>
+      <h3 class="cg-h">商品 <em>{goodsSorted.length}</em></h3>
       <ul class="cg-list">
         {
-          goods.map((g) => (
+          goodsSorted.map((g) => (
             <li>
               <button type="button" class="cg-node cg-good" data-good={g.name} aria-pressed="false">
                 <span class="cg-star" data-s={g.star.slice(0, 1)}>{g.star}</span>
