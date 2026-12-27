@@ -25,6 +25,7 @@ const rawOrder = [...raws].sort(
 const payload = {
   goods: goodsSorted.map((g) => ({
     name: g.name,
+    icon: craftIcon[g.name] ?? '',
     star: g.star,
     price: g.price,
     time: g.time,
@@ -34,16 +35,43 @@ const payload = {
       k: rawNames.has(m.name) ? 'r' : 's',
     })),
   })),
-  semis: semiOrder.map((s) => ({ name: s.name, star: s.star, facility: s.facility, time: s.time, cost: s.cost })),
-  raws: rawOrder,
+  semis: semiOrder.map((s) => ({
+    name: s.name,
+    icon: craftIcon[s.name] ?? '',
+    star: s.star,
+    facility: s.facility,
+    time: s.time,
+    cost: s.cost,
+  })),
+  raws: rawOrder.map((r) => ({ ...r, icon: craftIcon[r.name] ?? '' })),
 };
 ---
 
-<div class="cg not-content" id="cgRoot">
+<div class="cg not-content" id="cgRoot" data-mode="fwd">
   <p class="cg-assume">
     固定按星识 60 级、心得全满、每类采集建筑各 1 座、地图增效设施全解锁、奇波 2 只（评分 80）估算。
     游戏内采集建筑每种只能建一座，多出来的产能来自心得与世界地图的增效设施。
   </p>
+
+  <div class="cg-tools">
+    <div class="cg-mode" role="group" aria-label="连线方向">
+      <button class="cg-mode-btn is-on" type="button" data-mode="fwd" aria-pressed="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 4v15" />
+          <path d="m6 13 6 6 6-6" />
+        </svg>
+        <span>正向</span>
+      </button>
+      <button class="cg-mode-btn" type="button" data-mode="rev" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20V5" />
+          <path d="m6 11 6-6 6 6" />
+        </svg>
+        <span>反向</span>
+      </button>
+    </div>
+    <p class="cg-hint" id="cgHint">正向：点一件商品，连出它用到的半成品和材料，并算出一天最多做几件；按住 Shift 可多选。</p>
+  </div>
 
   <div class="cg-report" id="cgReport">
     <p class="cg-hint">选一件商品：中间会连出它用到的半成品，再连到材料，这里的数字跟着变。</p>
@@ -78,14 +106,14 @@ const payload = {
         {
           semiOrder.map((s) => (
             <li>
-              <div class="cg-node cg-semi" data-semi={s.name}>
+              <button type="button" class="cg-node cg-semi" data-semi={s.name} aria-pressed="false" tabindex="-1">
                 {craftIcon[s.name] ? (
                   <img class="cg-ico" src={craftIcon[s.name]} alt="" width="24" height="24" loading="lazy" />
                 ) : null}
                 <span class="cg-n">{s.name}</span>
                 <span class="cg-q" data-q={s.name} />
                 <span class="cg-tag">{s.facility}</span>
-              </div>
+              </button>
             </li>
           ))
         }
@@ -98,14 +126,14 @@ const payload = {
         {
           rawOrder.map((r) => (
             <li>
-              <div class="cg-node cg-raw" data-raw={r.name} title={r.src}>
+              <button type="button" class="cg-node cg-raw" data-raw={r.name} title={r.src} aria-pressed="false" tabindex="-1">
                 {craftIcon[r.name] ? (
                   <img class="cg-ico" src={craftIcon[r.name]} alt="" width="24" height="24" loading="lazy" />
                 ) : null}
                 <span class="cg-n">{r.name}</span>
                 <span class="cg-need" data-need={r.name} />
                 <span class="cg-d">{r.day}<em>(日)</em></span>
-              </div>
+              </button>
             </li>
           ))
         }
@@ -119,9 +147,23 @@ const payload = {
 
 <script>
   type Mat = { n: string; q: number; k: 'r' | 's' };
-  type Good = { name: string; star: string; price: number; time: number; mats: Mat[] };
-  type Semi = { name: string; facility: string; time: number; cost: Record<string, number> };
-  type Raw = { name: string; src: string; day: number };
+  type Good = { name: string; icon: string; star: string; price: number; time: number; mats: Mat[] };
+  type Semi = { name: string; icon: string; star: number; facility: string; time: number; cost: Record<string, number> };
+  type Raw = { name: string; icon: string; star: number; src: string; day: number };
+  type Mode = 'fwd' | 'rev';
+  type RevPick = { kind: 'semi' | 'raw'; name: string };
+  type Rev = {
+    kind: 'semi' | 'raw';
+    name: string;
+    role: string;
+    sub: string;
+    goods: Set<string>;
+    directGoods: Set<string>;
+    viaGoods: Set<string>;
+    semis: Set<string>;
+    raws: Set<string>;
+  };
+  type Agg = { total: number; parts: { label: string; q: number }[] };
 
   const dataEl = document.getElementById('cgData');
   const root = document.getElementById('cgRoot');
@@ -130,18 +172,29 @@ const payload = {
     const goodRows = Array.from(root.querySelectorAll<HTMLElement>('.cg-good'));
     const semiRows = Array.from(root.querySelectorAll<HTMLElement>('.cg-semi'));
     const rawRows = Array.from(root.querySelectorAll<HTMLElement>('.cg-raw'));
+    const modeBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('.cg-mode-btn'));
     const board = document.getElementById('cgBoard')!;
     const svg = document.getElementById('cgLinks') as unknown as SVGSVGElement;
     const report = document.getElementById('cgReport')!;
+    const hint = document.getElementById('cgHint')!;
 
     const semiMap = new Map(P.semis.map((s) => [s.name, s]));
     const rawMap = new Map(P.raws.map((r) => [r.name, r]));
     const goodMap = new Map(P.goods.map((g) => [g.name, g]));
 
     const BENCH = 2;
-    let active = P.goods[0]?.name ?? '';
+    let mode: Mode = 'fwd';
+    let fwdSel: string[] = P.goods[0] ? [P.goods[0].name] : [];
+    let revSel: RevPick[] = [];
 
     const supplyOf = (name: string) => rawMap.get(name)?.day ?? 0;
+    const el = (tag: string, cls?: string, text?: string) => {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text != null) n.textContent = text;
+      return n;
+    };
+    const fmt = (n: number) => String(Math.round(n * 100) / 100);
 
     /** 一份半成品受哪种原料限制，一天能产多少份 */
     const semiCap = (s: Semi) => {
@@ -207,45 +260,251 @@ const payload = {
       return { semiSet, rawSet };
     };
 
-    const paintRows = (g: Good | null, semiSet: Set<string>, rawSet: Set<string>) => {
-      goodRows.forEach((el) => {
-        const on = !!g && el.dataset.good === g.name;
-        el.classList.toggle('is-on', on);
-        el.classList.toggle('is-dim', !!g && !on);
-        el.setAttribute('aria-pressed', on ? 'true' : 'false');
-      });
-      semiRows.forEach((el) => {
-        const on = semiSet.has(el.dataset.semi || '');
-        el.classList.toggle('is-on', on);
-        el.classList.toggle('is-dim', !!g && !on);
-      });
-      rawRows.forEach((el) => {
-        const on = rawSet.has(el.dataset.raw || '');
-        el.classList.toggle('is-on', on);
-        el.classList.toggle('is-dim', !!g && !on);
+    const fwdSets = (goods: Good[]) => {
+      const semiSet = new Set<string>();
+      const rawSet = new Set<string>();
+      for (const g of goods) {
+        const s = linkSets(g);
+        s.semiSet.forEach((n) => semiSet.add(n));
+        s.rawSet.forEach((n) => rawSet.add(n));
+      }
+      return { semiSet, rawSet };
+    };
+
+    const addAgg = (m: Map<string, Agg>, key: string, label: string, q: number) => {
+      let a = m.get(key);
+      if (!a) {
+        a = { total: 0, parts: [] };
+        m.set(key, a);
+      }
+      a.total += q;
+      const p = a.parts.find((x) => x.label === label);
+      if (p) p.q += q;
+      else a.parts.push({ label, q });
+    };
+
+    const clearQty = () => {
+      root.querySelectorAll<HTMLElement>('[data-q], [data-need], [data-out]').forEach((n) => {
+        n.textContent = '';
       });
     };
 
-    const anchor = (el: HTMLElement, side: 'right' | 'left', b: DOMRect) => {
-      const r = el.getBoundingClientRect();
+    /** 正向：半成品标单件用量，原材料把半成品折回后标算式；多选商品时按各做 1 个合计 */
+    const applyQty = (goods: Good[]) => {
+      clearQty();
+      const single = goods.length === 1;
+      const semiAgg = new Map<string, Agg>();
+      const terms = new Map<string, { good: string; q: number; per: number; via: string }[]>();
+
+      for (const g of goods) {
+        for (const m of g.mats) {
+          if (m.k === 's') {
+            addAgg(semiAgg, m.n, g.name, m.q);
+            const sm = semiMap.get(m.n);
+            if (!sm) continue;
+            for (const [raw, per] of Object.entries(sm.cost)) {
+              if (!terms.has(raw)) terms.set(raw, []);
+              terms.get(raw)!.push({ good: g.name, q: m.q, per, via: m.n });
+            }
+          } else {
+            if (!terms.has(m.n)) terms.set(m.n, []);
+            terms.get(m.n)!.push({ good: g.name, q: m.q, per: 1, via: '直接使用' });
+          }
+        }
+      }
+
+      semiRows.forEach((row) => {
+        const cell = row.querySelector<HTMLElement>('[data-q]');
+        if (!cell) return;
+        const a = semiAgg.get(row.dataset.semi || '');
+        if (!a) {
+          row.removeAttribute('title');
+          return;
+        }
+        cell.textContent = `×${fmt(a.total)}`;
+        row.title = single
+          ? `单件用量 ${fmt(a.total)}；按住 Shift 可多选商品合并用量`
+          : `合计 ${fmt(a.total)}：${a.parts.map((p) => `${p.label} ×${fmt(p.q)}`).join('、')}`;
+      });
+
+      rawRows.forEach((row) => {
+        const cell = row.querySelector<HTMLElement>('[data-need]');
+        const name = row.dataset.raw || '';
+        const list = terms.get(name);
+        const raw = rawMap.get(name);
+        if (!cell) return;
+        if (!list) {
+          cell.textContent = '';
+          row.title = raw?.src ?? '';
+          return;
+        }
+        cell.replaceChildren();
+        const total = list.reduce((n, t) => n + t.q * t.per, 0);
+        if (single) {
+          cell.append(
+            document.createTextNode(
+              list.map((t) => (t.per === 1 ? `${t.q}` : `${t.q}*${t.per}`)).join(' + '),
+            ),
+          );
+          if (!(list.length === 1 && list[0].per === 1)) {
+            const em = document.createElement('em');
+            em.textContent = ` (${fmt(total)})`;
+            cell.appendChild(em);
+          }
+          row.title = `做一件共需 ${fmt(total)} · 经由 ${list.map((t) => t.via).join('、')}`;
+        } else {
+          cell.textContent = fmt(total);
+          const byGood = new Map<string, number>();
+          list.forEach((t) => byGood.set(t.good, (byGood.get(t.good) || 0) + t.q * t.per));
+          row.title = `合计 ${fmt(total)}（各做 1 件）：${Array.from(byGood.entries())
+            .map(([k, v]) => `${k} ${fmt(v)}`)
+            .join('、')}`;
+        }
+      });
+
+      goods.forEach((g) => {
+        const out = root.querySelector<HTMLElement>(`[data-out="${CSS.escape(g.name)}"]`);
+        if (!out) return;
+        const c = calc(g);
+        out.textContent = `${Math.floor(Math.min(c.matCap, c.timeCap))} 件/天`;
+      });
+    };
+
+    const paintFwd = (goods: Good[], semiSet: Set<string>, rawSet: Set<string>) => {
+      const chosen = new Set(goods.map((g) => g.name));
+      goodRows.forEach((elRow) => {
+        const on = chosen.has(elRow.dataset.good || '');
+        elRow.classList.toggle('is-on', on);
+        elRow.classList.toggle('is-dim', !on);
+        elRow.setAttribute('aria-pressed', on ? 'true' : 'false');
+        elRow.title = '点一下只看这件；按住 Shift 点击可多选 / 取消';
+      });
+      semiRows.forEach((elRow) => {
+        const on = semiSet.has(elRow.dataset.semi || '');
+        elRow.classList.toggle('is-on', on);
+        elRow.classList.toggle('is-dim', !!goods.length && !on);
+        elRow.classList.remove('is-sel');
+        elRow.setAttribute('aria-pressed', 'false');
+        elRow.removeAttribute('title');
+      });
+      rawRows.forEach((elRow) => {
+        const on = rawSet.has(elRow.dataset.raw || '');
+        elRow.classList.toggle('is-on', on);
+        elRow.classList.toggle('is-dim', !!goods.length && !on);
+        elRow.classList.remove('is-sel');
+        elRow.setAttribute('aria-pressed', 'false');
+      });
+      applyQty(goods);
+    };
+
+    /** 反向查询：点半成品或材料，向上找会用到它的商品，向下找它的来源 */
+    const revInfo = (kind: 'semi' | 'raw', name: string): Rev => {
+      const goods = new Set<string>();
+      const directGoods = new Set<string>();
+      const viaGoods = new Set<string>();
+      const semis = new Set<string>();
+      const raws = new Set<string>();
+      let role = '材料';
+      let sub = '';
+
+      if (kind === 'semi') {
+        role = '半成品';
+        semis.add(name);
+        const sm = semiMap.get(name);
+        if (sm) {
+          Object.keys(sm.cost).forEach((r) => raws.add(r));
+          sub = `${sm.facility} · ${sm.time}s`;
+        }
+        for (const g of P.goods) if (g.mats.some((m) => m.k === 's' && m.n === name)) goods.add(g.name);
+        return { kind, name, role, sub, goods, directGoods, viaGoods, semis, raws };
+      }
+
+      role = '材料';
+      raws.add(name);
+      sub = rawMap.get(name)?.src ?? '';
+      for (const sm of P.semis) if (name in sm.cost) semis.add(sm.name);
+      for (const g of P.goods) {
+        let direct = false;
+        let via = false;
+        for (const m of g.mats) {
+          if (m.k === 'r' && m.n === name) direct = true;
+          else if (m.k === 's' && semis.has(m.n)) via = true;
+        }
+        if (direct) {
+          directGoods.add(g.name);
+          goods.add(g.name);
+        }
+        if (via) {
+          viaGoods.add(g.name);
+          goods.add(g.name);
+        }
+      }
+      return { kind, name, role, sub, goods, directGoods, viaGoods, semis, raws };
+    };
+
+    const paintRev = (items: RevPick[], infos: Rev[]) => {
+      clearQty();
+      const goods = new Set<string>();
+      const semis = new Set<string>();
+      const raws = new Set<string>();
+      infos.forEach((info) => {
+        info.goods.forEach((n) => goods.add(n));
+        info.semis.forEach((n) => semis.add(n));
+        info.raws.forEach((n) => raws.add(n));
+      });
+      const selSemi = new Set(items.filter((p) => p.kind === 'semi').map((p) => p.name));
+      const selRaw = new Set(items.filter((p) => p.kind === 'raw').map((p) => p.name));
+
+      goodRows.forEach((elRow) => {
+        const on = goods.has(elRow.dataset.good || '');
+        elRow.classList.toggle('is-on', on);
+        elRow.classList.toggle('is-dim', !on);
+        elRow.setAttribute('aria-pressed', 'false');
+        elRow.title = '点一下切回正向，看这件商品的用料';
+      });
+      semiRows.forEach((elRow) => {
+        const name = elRow.dataset.semi || '';
+        const on = semis.has(name);
+        const sel = selSemi.has(name);
+        elRow.classList.toggle('is-on', on);
+        elRow.classList.toggle('is-dim', !on);
+        elRow.classList.toggle('is-sel', sel);
+        elRow.setAttribute('aria-pressed', sel ? 'true' : 'false');
+        elRow.title = '点一下反向查这个半成品；按住 Shift 可多选';
+      });
+      rawRows.forEach((elRow) => {
+        const name = elRow.dataset.raw || '';
+        const on = raws.has(name);
+        const sel = selRaw.has(name);
+        elRow.classList.toggle('is-on', on);
+        elRow.classList.toggle('is-dim', !on);
+        elRow.classList.toggle('is-sel', sel);
+        elRow.setAttribute('aria-pressed', sel ? 'true' : 'false');
+        elRow.title = rawMap.get(name)?.src ?? '';
+      });
+    };
+
+    const anchor = (elx: HTMLElement, side: 'right' | 'left', b: DOMRect) => {
+      const r = elx.getBoundingClientRect();
       return {
         x: (side === 'right' ? r.right : r.left) - b.left,
         y: r.top - b.top + r.height / 2,
       };
     };
 
-    const drawLinks = (g: Good, semiSet: Set<string>) => {
+    const draw = () => {
       const b = board.getBoundingClientRect();
       svg.setAttribute('width', String(b.width));
       svg.setAttribute('height', String(b.height));
       svg.setAttribute('viewBox', `0 0 ${b.width} ${b.height}`);
       svg.replaceChildren();
 
-      const gRow = goodRows.find((x) => x.dataset.good === g.name);
-      if (!gRow) return;
-
       const ns = 'http://www.w3.org/2000/svg';
+      const seen = new Set<string>();
       const add = (a: { x: number; y: number }, z: { x: number; y: number }, kind: string) => {
+        const key = `${Math.round(a.x)},${Math.round(a.y)},${Math.round(z.x)},${Math.round(z.y)},${kind}`;
+        if (seen.has(key)) return;
+        seen.add(key);
         const path = document.createElementNS(ns, 'path');
         const cx = a.x + (z.x - a.x) * 0.48;
         path.setAttribute('d', `M ${a.x} ${a.y} C ${cx} ${a.y}, ${cx} ${z.y}, ${z.x} ${z.y}`);
@@ -253,35 +512,76 @@ const payload = {
         svg.appendChild(path);
       };
 
-      const gA = anchor(gRow, 'right', b);
-
-      for (const m of g.mats) {
-        if (m.k === 's') {
-          const el = semiRows.find((x) => x.dataset.semi === m.n);
-          if (el) add(gA, anchor(el, 'left', b), 'lvl1');
-        } else {
-          const el = rawRows.find((x) => x.dataset.raw === m.n);
-          if (el) add(gA, anchor(el, 'left', b), 'lvl1 direct');
+      if (mode === 'fwd') {
+        for (const name of fwdSel) {
+          const g = goodMap.get(name);
+          if (!g) continue;
+          const gRow = goodRows.find((x) => x.dataset.good === g.name);
+          if (!gRow) continue;
+          const gA = anchor(gRow, 'right', b);
+          const { semiSet } = linkSets(g);
+          for (const m of g.mats) {
+            if (m.k === 's') {
+              const elx = semiRows.find((x) => x.dataset.semi === m.n);
+              if (elx) add(gA, anchor(elx, 'left', b), 'lvl1');
+            } else {
+              const elx = rawRows.find((x) => x.dataset.raw === m.n);
+              if (elx) add(gA, anchor(elx, 'left', b), 'lvl1 direct');
+            }
+          }
+          for (const sName of semiSet) {
+            const s = semiMap.get(sName);
+            const sRow = semiRows.find((x) => x.dataset.semi === sName);
+            if (!s || !sRow) continue;
+            const a = anchor(sRow, 'right', b);
+            for (const r of Object.keys(s.cost)) {
+              const elx = rawRows.find((x) => x.dataset.raw === r);
+              if (elx) add(a, anchor(elx, 'left', b), 'lvl2');
+            }
+          }
         }
+        return;
       }
 
-      for (const name of semiSet) {
-        const s = semiMap.get(name);
-        const sRow = semiRows.find((x) => x.dataset.semi === name);
-        if (!s || !sRow) continue;
-        const a = anchor(sRow, 'right', b);
-        for (const r of Object.keys(s.cost)) {
-          const el = rawRows.find((x) => x.dataset.raw === r);
-          if (el) add(a, anchor(el, 'left', b), 'lvl2');
+      for (const pick of revSel) {
+        const info = revInfo(pick.kind, pick.name);
+        if (pick.kind === 'semi') {
+          const sRow = semiRows.find((x) => x.dataset.semi === pick.name);
+          if (!sRow) continue;
+          const sLeft = anchor(sRow, 'left', b);
+          for (const gName of info.goods) {
+            const gRow = goodRows.find((x) => x.dataset.good === gName);
+            if (gRow) add(anchor(gRow, 'right', b), sLeft, 'lvl1');
+          }
+          const sRight = anchor(sRow, 'right', b);
+          for (const r of info.raws) {
+            const rRow = rawRows.find((x) => x.dataset.raw === r);
+            if (rRow) add(sRight, anchor(rRow, 'left', b), 'lvl2');
+          }
+          continue;
+        }
+
+        const rawRow = rawRows.find((x) => x.dataset.raw === pick.name);
+        if (!rawRow) continue;
+        const rawLeft = anchor(rawRow, 'left', b);
+        for (const gName of info.goods) {
+          const g = goodMap.get(gName);
+          const gRow = goodRows.find((x) => x.dataset.good === gName);
+          if (!g || !gRow) continue;
+          const gA = anchor(gRow, 'right', b);
+          for (const m of g.mats) {
+            if (m.k === 'r' && m.n === pick.name) add(gA, rawLeft, 'lvl1 direct');
+            else if (m.k === 's' && info.semis.has(m.n)) {
+              const sRow = semiRows.find((x) => x.dataset.semi === m.n);
+              if (sRow) add(gA, anchor(sRow, 'left', b), 'lvl1');
+            }
+          }
+        }
+        for (const sName of info.semis) {
+          const sRow = semiRows.find((x) => x.dataset.semi === sName);
+          if (sRow) add(anchor(sRow, 'right', b), rawLeft, 'lvl2');
         }
       }
-    };
-
-    const el = (tag: string, cls?: string, text?: string) => {
-      const n = document.createElement(tag);
-      if (cls) n.className = cls;
-      if (text != null) n.textContent = text;
-      return n;
     };
 
     const renderReport = (g: Good) => {
@@ -363,81 +663,475 @@ const payload = {
       report.appendChild(det);
     };
 
-    const select = (name: string) => {
-      const g = goodMap.get(name);
-      if (!g) return;
-      active = name;
-      const { semiSet, rawSet } = linkSets(g);
-      paintRows(g, semiSet, rawSet);
-      renderReport(g);
-
-      semiRows.forEach((r) => {
-        const q = r.querySelector<HTMLElement>('[data-q]');
-        if (!q) return;
-        const m = g.mats.find((x) => x.n === r.dataset.semi);
-        q.textContent = m ? `×${m.q}` : '';
-      });
-
-      // 原材料一侧写算式：几件半成品 × 每件吃多少，直用的材料只写数量
-      const terms = new Map<string, { q: number; per: number; via: string }[]>();
-      for (const m of g.mats) {
-        if (m.k === 's') {
-          const sm = semiMap.get(m.n);
-          if (!sm) continue;
-          for (const [raw, per] of Object.entries(sm.cost)) {
-            if (!terms.has(raw)) terms.set(raw, []);
-            terms.get(raw)!.push({ q: m.q, per, via: m.n });
-          }
-        } else {
-          if (!terms.has(m.n)) terms.set(m.n, []);
-          terms.get(m.n)!.push({ q: m.q, per: 1, via: '直接使用' });
-        }
-      }
-      rawRows.forEach((row) => {
-        const cell = row.querySelector<HTMLElement>('[data-need]');
-        if (!cell) return;
-        const list = terms.get(row.dataset.raw || '');
-        if (!list) {
-          cell.textContent = '';
-          row.removeAttribute('title');
-          return;
-        }
-        cell.replaceChildren();
-        cell.append(
-          document.createTextNode(
-            list.map((t) => (t.per === 1 ? `${t.q}` : `${t.q}*${t.per}`)).join(' + '),
-          ),
-        );
-        const total = list.reduce((n, t) => n + t.q * t.per, 0);
-        if (!(list.length === 1 && list[0].per === 1)) {
-          const em = document.createElement('em');
-          em.textContent = ` (${Math.round(total * 10) / 10})`;
-          cell.appendChild(em);
-        }
-        row.title = `做一件共需 ${Math.round(total * 10) / 10} · 经由 ${list.map((t) => t.via).join('、')}`;
-      });
-      goodRows.forEach((r) => {
-        const o = r.querySelector<HTMLElement>('[data-out]');
-        if (!o) return;
-        o.textContent = r.dataset.good === name ? `${Math.floor(Math.min(calc(g).matCap, calc(g).timeCap))} 件/天` : '';
-      });
-
-      requestAnimationFrame(() => drawLinks(g, semiSet));
+    const makeStar = (star: string) => {
+      const s = el('span', 'cg-star', star);
+      s.dataset.s = star.slice(0, 1);
+      return s;
     };
 
-    goodRows.forEach((row) => {
-      row.addEventListener('click', () => select(row.dataset.good || ''));
-    });
+    const makeGoodChip = (g: Good, tip: string) => {
+      const chip = el('button', 'cg-chip') as HTMLButtonElement;
+      chip.type = 'button';
+      chip.appendChild(makeStar(g.star));
+      if (g.icon) {
+        const img = document.createElement('img');
+        img.src = g.icon;
+        img.alt = '';
+        img.width = 18;
+        img.height = 18;
+        chip.appendChild(img);
+      }
+      chip.appendChild(el('span', 'cg-chip-n', g.name));
+      chip.title = tip;
+      chip.addEventListener('click', () => selectGoods([g.name]));
+      return chip;
+    };
 
-    if (active) select(active);
+    const renderGoodGroup = (label: string, tip: string, entries: { g: Good; title: string }[]) => {
+      const sec = el('div', 'cg-rev-sec');
+      const h = el('p', 'cg-rev-h');
+      h.append(document.createTextNode(label), el('em', '', ` ${entries.length}`), el('span', 'cg-rev-tip', tip));
+      const chips = el('div', 'cg-chips');
+      entries.forEach(({ g, title }) => chips.appendChild(makeGoodChip(g, title)));
+      sec.append(h, chips);
+      return sec;
+    };
+
+    const renderMultiReport = (goods: Good[]) => {
+      report.replaceChildren();
+
+      const need = new Map<string, number>();
+      const via = new Map<string, Set<string>>();
+      let priceSum = 0;
+      let dailyProfit = 0;
+      goods.forEach((g) => {
+        priceSum += g.price;
+        const c = calc(g);
+        dailyProfit += Math.floor(Math.min(c.matCap, c.timeCap)) * g.price;
+        for (const m of g.mats) {
+          if (m.k === 's') {
+            const sm = semiMap.get(m.n);
+            if (!sm) continue;
+            for (const [r, q] of Object.entries(sm.cost)) {
+              need.set(r, (need.get(r) || 0) + q * m.q);
+              if (!via.has(r)) via.set(r, new Set());
+              via.get(r)!.add(m.n);
+            }
+          } else {
+            need.set(m.n, (need.get(m.n) || 0) + m.q);
+            if (!via.has(m.n)) via.set(m.n, new Set());
+            via.get(m.n)!.add('直用');
+          }
+        }
+      });
+
+      let setCap = Infinity;
+      let bind = '';
+      const rows = Array.from(need.entries()).map(([r, q]) => {
+        const cap = supplyOf(r) / q;
+        if (cap < setCap) {
+          setCap = cap;
+          bind = r;
+        }
+        return { n: r, q, cap, via: Array.from(via.get(r) || []) };
+      });
+      rows.sort((a, b) => a.cap - b.cap);
+      const capNum = setCap === Infinity ? 0 : Math.floor(setCap);
+
+      const head = el('div', 'cg-r-head');
+      const t = el('div', 'cg-r-title');
+      t.append(
+        el('b', '', `已选 ${goods.length} 件商品`),
+        el('span', 'cg-r-sub', '按住 Shift 点击商品可增减；把选中的商品各做 1 个算作「一套」。'),
+      );
+      head.appendChild(t);
+
+      const nums = el('div', 'cg-r-nums');
+      const mk = (label: string, val: string, cls = '') => {
+        const d = el('div', `cg-r-num ${cls}`);
+        d.append(el('b', '', val), el('span', '', label));
+        return d;
+      };
+      nums.append(
+        mk('材料可支撑', `${capNum} 套/天`, 'is-main'),
+        mk('单套售价', String(priceSum)),
+        mk('各自满产日毛利合计', `${dailyProfit >= 10000 ? Math.round(dailyProfit / 1000) + 'k' : dailyProfit}`, ''),
+        mk('涉及材料', `${rows.length} 种`),
+      );
+      head.appendChild(nums);
+      report.appendChild(head);
+
+      const why = el('p', 'cg-r-why');
+      why.append(
+        el('span', 'cg-r-tag', '卡在材料'),
+        document.createTextNode(` 一套 = 每件商品各做 1 个；材料最紧的是 ${bind || '—'}，一天最多凑出 ${capNum} 套。`),
+      );
+      report.appendChild(why);
+
+      const picks = el('div', 'cg-picks');
+      goods.forEach((g) => picks.appendChild(makeGoodChip(g, `只看「${g.name}」`)));
+      report.appendChild(picks);
+
+      const det = el('details', 'cg-r-details') as HTMLDetailsElement;
+      det.open = true;
+      det.appendChild(el('summary', '', `每套合计用料（${rows.length} 种材料，已折回原材料）`));
+      const table = el('table', 'cg-r-table');
+      const thead = el('thead');
+      const hr = el('tr');
+      ['原材料', '每套总耗', '日供', '可支撑'].forEach((h) => hr.appendChild(el('th', '', h)));
+      thead.appendChild(hr);
+      const tbody = el('tbody');
+      rows.forEach((r) => {
+        const tr = el('tr');
+        if (Math.floor(r.cap) === capNum) tr.classList.add('is-bind');
+        const nameCell = el('td', 'cg-r-name');
+        nameCell.append(el('span', 'cg-dot r'), document.createTextNode(r.n));
+        tr.append(
+          nameCell,
+          el('td', 'cg-r-numc', `×${fmt(r.q)}`),
+          el('td', 'cg-r-numc', String(Math.round(supplyOf(r.n)))),
+          el('td', 'cg-r-numc', `${Math.floor(r.cap)} 套`),
+        );
+        tbody.appendChild(tr);
+      });
+      table.append(thead, tbody);
+      det.appendChild(table);
+      report.appendChild(det);
+
+      report.appendChild(
+        el(
+          'p',
+          'cg-r-note',
+          '* 每套总耗已把木炭等半成品折回原材料，共用材料已合并；「各自满产日毛利合计」是按每件商品单独满产相加，共用材料时会互相抢料，只作上限参考。',
+        ),
+      );
+    };
+
+    const renderMultiRevReport = (items: RevPick[], infos: Rev[]) => {
+      report.replaceChildren();
+      const goods = new Set<string>();
+      const semis = new Set<string>();
+      const raws = new Set<string>();
+      infos.forEach((info) => {
+        info.goods.forEach((n) => goods.add(n));
+        info.semis.forEach((n) => semis.add(n));
+        info.raws.forEach((n) => raws.add(n));
+      });
+
+      const head = el('div', 'cg-r-head');
+      const t = el('div', 'cg-r-title');
+      t.append(el('b', '', `已选 ${items.length} 项`), el('span', 'cg-r-sub', '按住 Shift 继续点半成品 / 材料可增减；点下面的标签只看一项。'));
+      head.appendChild(t);
+
+      const nums = el('div', 'cg-r-nums');
+      const mk = (label: string, val: string, cls = '') => {
+        const d = el('div', `cg-r-num ${cls}`);
+        d.append(el('b', '', val), el('span', '', label));
+        return d;
+      };
+      nums.append(
+        mk('涉及商品', `${goods.size} 件`, 'is-main'),
+        mk('涉及半成品', `${semis.size} 种`),
+        mk('涉及材料', `${raws.size} 种`),
+      );
+      head.appendChild(nums);
+      report.appendChild(head);
+
+      const picks = el('div', 'cg-picks');
+      items.forEach((p, idx) => {
+        const info = infos[idx];
+        const rec = p.kind === 'semi' ? semiMap.get(p.name) : rawMap.get(p.name);
+        const chip = el('button', 'cg-chip cg-pick') as HTMLButtonElement;
+        chip.type = 'button';
+        if (rec?.icon) {
+          const img = document.createElement('img');
+          img.src = rec.icon;
+          img.alt = '';
+          img.width = 18;
+          img.height = 18;
+          chip.appendChild(img);
+        }
+        chip.appendChild(el('span', 'cg-chip-n', p.name));
+        chip.appendChild(el('span', 'cg-chip-role', info.role));
+        chip.title = `${info.role} · 点一下只看它`;
+        chip.addEventListener('click', () => selectRevPicks([p]));
+        picks.appendChild(chip);
+      });
+      report.appendChild(picks);
+
+      const unionGoods = P.goods.filter((g) => goods.has(g.name));
+      if (unionGoods.length) {
+        const wrap = el('div', 'cg-rev');
+        const entries = unionGoods.map((g) => {
+          const hit: string[] = [];
+          items.forEach((p, idx) => {
+            const info = infos[idx];
+            if (!info.goods.has(g.name)) return;
+            if (p.kind === 'semi') hit.push(`经 ${p.name}`);
+            else if (info.directGoods.has(g.name)) hit.push(`直用 ${p.name}`);
+            else {
+              const vias = g.mats.filter((m) => m.k === 's' && info.semis.has(m.n)).map((m) => m.n);
+              hit.push(vias.length ? `经 ${vias.join('、')} 用到 ${p.name}` : p.name);
+            }
+          });
+          return { g, title: `切回正向看「${g.name}」 · ${Array.from(new Set(hit)).join('、')}` };
+        });
+        wrap.appendChild(renderGoodGroup('会用到它们的商品', '点商品名切回正向', entries));
+        report.appendChild(wrap);
+      } else {
+        report.appendChild(el('p', 'cg-r-why', '暂时没有商品用到它们。'));
+      }
+
+      report.appendChild(
+        el('p', 'cg-r-why', '反向只连关系、不标数量：同一份半成品或材料会流向多件商品或多条加工线，各自用量不同。'),
+      );
+    };
+
+    const renderRevReport = (items: RevPick[], infos: Rev[]) => {
+      if (items.length > 1) {
+        renderMultiRevReport(items, infos);
+        return;
+      }
+      const info = infos[0];
+      report.replaceChildren();
+
+      const head = el('div', 'cg-r-head');
+      const t = el('div', 'cg-r-title');
+      const title = el('b');
+      const rec = info.kind === 'semi' ? semiMap.get(info.name) : rawMap.get(info.name);
+      if (rec?.icon) {
+        const img = document.createElement('img');
+        img.src = rec.icon;
+        img.alt = '';
+        img.width = 22;
+        img.height = 22;
+        title.appendChild(img);
+      }
+      title.appendChild(document.createTextNode(info.name));
+      title.appendChild(el('span', 'cg-role', info.role));
+      t.append(title, el('span', 'cg-r-sub', info.sub));
+      head.appendChild(t);
+
+      const nums = el('div', 'cg-r-nums');
+      const mk = (label: string, val: string, cls = '') => {
+        const d = el('div', `cg-r-num ${cls}`);
+        d.append(el('b', '', val), el('span', '', label));
+        return d;
+      };
+      if (info.kind === 'semi') {
+        const sm = semiMap.get(info.name);
+        nums.append(
+          mk('用在', `${info.goods.size} 件商品`, 'is-main'),
+          mk('消耗材料', `${info.raws.size} 种`),
+          mk('设施', sm?.facility ?? '—'),
+          mk('耗时', `${sm?.time ?? 0}s`),
+        );
+      } else {
+        nums.append(
+          mk('日供', String(Math.round(supplyOf(info.name))), 'is-main'),
+          mk('直接入商品', `${info.directGoods.size} 件`),
+          mk('经半成品', `${info.viaGoods.size} 件`),
+          mk('可合成', `${info.semis.size} 种半成品`),
+        );
+      }
+      head.appendChild(nums);
+      report.appendChild(head);
+
+      const wrap = el('div', 'cg-rev');
+      const orderGoods = (set: Set<string>) => P.goods.filter((g) => set.has(g.name));
+      if (info.kind === 'semi') {
+        const list = orderGoods(info.goods);
+        if (list.length) {
+          wrap.appendChild(
+            renderGoodGroup(
+              '会用到它的商品',
+              '点商品名切回正向',
+              list.map((g) => ({ g, title: `切回正向看「${g.name}」 · 需要 ${info.name}` })),
+            ),
+          );
+        }
+        report.appendChild(wrap);
+        if (!list.length) report.appendChild(el('p', 'cg-r-why', '暂时没有商品直接用到它。'));
+        const rawLine = el('p', 'cg-r-why');
+        rawLine.append(el('span', 'cg-r-tag2', '消耗材料'), document.createTextNode(` ${Array.from(info.raws).join('、')}（不标数量）`));
+        report.appendChild(rawLine);
+      } else {
+        const direct = orderGoods(info.directGoods);
+        const via = orderGoods(info.viaGoods);
+        if (direct.length) {
+          wrap.appendChild(
+            renderGoodGroup(
+              '直接用到它的商品',
+              '点商品名切回正向',
+              direct.map((g) => ({ g, title: `切回正向看「${g.name}」 · 直接需要 ${info.name}` })),
+            ),
+          );
+        }
+        if (via.length) {
+          wrap.appendChild(
+            renderGoodGroup(
+              '经半成品用到它的商品',
+              '点商品名切回正向',
+              via.map((g) => {
+                const vias = g.mats.filter((m) => m.k === 's' && info.semis.has(m.n)).map((m) => m.n);
+                return { g, title: `切回正向看「${g.name}」 · 经 ${vias.join('、')}` };
+              }),
+            ),
+          );
+        }
+        report.appendChild(wrap);
+        if (!direct.length && !via.length) report.appendChild(el('p', 'cg-r-why', '暂时没有商品用到它。'));
+        if (info.semis.size) {
+          const semiLine = el('p', 'cg-r-why');
+          semiLine.append(el('span', 'cg-r-tag2', '可合成半成品'), document.createTextNode(` ${Array.from(info.semis).join('、')}（不标数量）`));
+          report.appendChild(semiLine);
+        }
+      }
+      report.appendChild(
+        el(
+          'p',
+          'cg-r-why',
+          info.kind === 'semi'
+            ? '反向只连关系、不标数量：同一份半成品会分给多件商品，各自配方用量不同。'
+            : '反向只连关系、不标数量：同一种材料会流向多件商品或多条半成品线，各自用量不同。',
+        ),
+      );
+    };
 
     let raf = 0;
-    const redraw = () => {
+    const scheduleDraw = () => {
       cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const g = goodMap.get(active);
-        if (g) drawLinks(g, linkSets(g).semiSet);
+      raf = requestAnimationFrame(draw);
+    };
+
+    const syncModeUI = () => {
+      root.dataset.mode = mode;
+      modeBtns.forEach((b) => {
+        const on = (b.dataset.mode || 'fwd') === mode;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
+      [...semiRows, ...rawRows].forEach((r) => {
+        if (mode === 'rev') r.removeAttribute('tabindex');
+        else r.setAttribute('tabindex', '-1');
+      });
+      hint.textContent =
+        mode === 'fwd'
+          ? '正向：点一件商品，连出它用到的半成品和材料，并算出一天最多做几件；按住 Shift 可多选。'
+          : '反向：点半成品或材料，向上连到会用到它的商品、向下连到它的来源；按住 Shift 可多选；多件共用时不标数量。';
+    };
+
+    const seedRev = (): RevPick[] => {
+      if (revSel.length) return revSel;
+      const g = goodMap.get(fwdSel[0] || '');
+      const first = g?.mats[0];
+      if (first) return [{ kind: first.k === 's' ? 'semi' : 'raw', name: first.n }];
+      if (semiRows[0]) return [{ kind: 'semi', name: semiRows[0].dataset.semi || '' }];
+      return [];
+    };
+
+    const selectGoods = (names: string[]) => {
+      const list: Good[] = [];
+      const seen = new Set<string>();
+      for (const n of names) {
+        const g = goodMap.get(n);
+        if (g && !seen.has(n)) {
+          seen.add(n);
+          list.push(g);
+        }
+      }
+      if (!list.length) return;
+      mode = 'fwd';
+      fwdSel = list.map((g) => g.name);
+      syncModeUI();
+      const { semiSet, rawSet } = fwdSets(list);
+      paintFwd(list, semiSet, rawSet);
+      if (list.length === 1) renderReport(list[0]);
+      else renderMultiReport(list);
+      scheduleDraw();
+    };
+
+    const selectRevPicks = (picks: RevPick[]) => {
+      const list: RevPick[] = [];
+      const seen = new Set<string>();
+      for (const p of picks) {
+        const ok = p.kind === 'semi' ? semiMap.has(p.name) : rawMap.has(p.name);
+        const key = `${p.kind}:${p.name}`;
+        if (!ok || seen.has(key)) continue;
+        seen.add(key);
+        list.push(p);
+      }
+      if (!list.length) return;
+      mode = 'rev';
+      revSel = list;
+      syncModeUI();
+      const infos = list.map((p) => revInfo(p.kind, p.name));
+      paintRev(list, infos);
+      renderRevReport(list, infos);
+      scheduleDraw();
+    };
+
+    const toggleGood = (name: string, additive: boolean) => {
+      if (!additive) {
+        selectGoods([name]);
+        return;
+      }
+      if (fwdSel.includes(name)) {
+        if (fwdSel.length > 1) selectGoods(fwdSel.filter((n) => n !== name));
+      } else {
+        selectGoods([...fwdSel, name]);
+      }
+    };
+
+    const toggleRev = (kind: 'semi' | 'raw', name: string, additive: boolean) => {
+      if (!additive) {
+        selectRevPicks([{ kind, name }]);
+        return;
+      }
+      const exists = revSel.some((p) => p.kind === kind && p.name === name);
+      if (exists) {
+        if (revSel.length > 1) selectRevPicks(revSel.filter((p) => !(p.kind === kind && p.name === name)));
+      } else {
+        selectRevPicks([...revSel, { kind, name }]);
+      }
+    };
+
+    const setMode = (next: Mode) => {
+      if (next === mode) return;
+      if (next === 'fwd') {
+        selectGoods(fwdSel.length ? fwdSel : P.goods[0] ? [P.goods[0].name] : []);
+        return;
+      }
+      const target = seedRev();
+      if (target.length) selectRevPicks(target);
+    };
+
+    goodRows.forEach((row) =>
+      row.addEventListener('click', (e) => {
+        const name = row.dataset.good || '';
+        if (mode === 'rev') selectGoods([name]);
+        else toggleGood(name, e.shiftKey);
+      }),
+    );
+    semiRows.forEach((row) =>
+      row.addEventListener('click', (e) => {
+        if (mode === 'rev') toggleRev('semi', row.dataset.semi || '', e.shiftKey);
+      }),
+    );
+    rawRows.forEach((row) =>
+      row.addEventListener('click', (e) => {
+        if (mode === 'rev') toggleRev('raw', row.dataset.raw || '', e.shiftKey);
+      }),
+    );
+    modeBtns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode === 'rev' ? 'rev' : 'fwd')));
+
+    syncModeUI();
+    if (fwdSel.length) selectGoods(fwdSel);
+
+    let rafId = 0;
+    const redraw = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(draw);
     };
     window.addEventListener('resize', redraw);
     if ('ResizeObserver' in window) new ResizeObserver(redraw).observe(board);
@@ -460,6 +1154,66 @@ const payload = {
     font-size: 0.76rem;
     line-height: 1.75;
     color: var(--sl-color-gray-3);
+  }
+
+  /* ---------- 方向切换 ---------- */
+  .cg-tools {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+  }
+
+  .cg-mode {
+    flex: none;
+    display: inline-flex;
+    align-items: stretch;
+    gap: 0.15rem;
+    padding: 0.18rem;
+    border-radius: 12px;
+    border: 1px solid var(--sl-color-hairline-light);
+    background: var(--sl-color-bg-nav);
+  }
+
+  .cg-mode-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.32rem;
+    padding: 0.34rem 0.68rem;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    font: inherit;
+    font-size: 0.8rem;
+    line-height: 1.2;
+    color: var(--sl-color-gray-3);
+    cursor: pointer;
+    transition: background-color 0.18s ease, color 0.18s ease;
+  }
+
+  .cg-mode-btn svg {
+    width: 14px;
+    height: 14px;
+    flex: none;
+  }
+
+  .cg-mode-btn:hover {
+    color: var(--sl-color-text);
+    background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
+  }
+
+  .cg-mode-btn.is-on {
+    color: var(--sl-color-accent);
+    background: color-mix(in srgb, var(--sl-color-accent) 12%, transparent);
+    font-weight: 650;
+  }
+
+  .cg-mode-btn:focus-visible,
+  .cg-node:focus-visible,
+  .cg-chip:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--sl-color-accent) 55%, transparent);
+    outline-offset: 1px;
   }
 
   .cg-ico {
@@ -568,7 +1322,9 @@ const payload = {
     border: 1px solid transparent;
     background: transparent;
     font: inherit;
+    color: inherit;
     text-align: left;
+    cursor: default;
     transition: background-color 0.16s ease, border-color 0.16s ease, opacity 0.2s ease;
   }
 
@@ -578,6 +1334,22 @@ const payload = {
 
   .cg-good:hover {
     background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
+  }
+
+  .cg[data-mode='rev'] .cg-semi,
+  .cg[data-mode='rev'] .cg-raw {
+    cursor: pointer;
+  }
+
+  .cg[data-mode='rev'] .cg-semi:not(.is-dim):hover,
+  .cg[data-mode='rev'] .cg-raw:not(.is-dim):hover {
+    background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
+  }
+
+  /* 反向只连关系，不显示单份用量 */
+  .cg[data-mode='rev'] .cg-q,
+  .cg[data-mode='rev'] .cg-need {
+    display: none;
   }
 
   .cg-n {
@@ -685,8 +1457,116 @@ const payload = {
     background: color-mix(in srgb, var(--sl-color-accent) 14%, transparent);
   }
 
+  .cg-node.is-sel {
+    border-color: color-mix(in srgb, var(--sl-color-accent) 58%, transparent);
+    background: color-mix(in srgb, var(--sl-color-accent) 12%, transparent);
+  }
+
+  .cg-semi.is-sel .cg-n,
+  .cg-raw.is-sel .cg-n {
+    color: var(--sl-color-accent);
+    font-weight: 650;
+  }
+
   .cg-node.is-dim {
     opacity: 0.34;
+  }
+
+  /* ---------- 反向结果 / 多选标签 ---------- */
+  .cg-role {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    padding: 0.06rem 0.4rem;
+    border-radius: 5px;
+    font-size: 0.66rem;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--sl-color-accent);
+    background: color-mix(in srgb, var(--sl-color-accent) 12%, transparent);
+  }
+
+  .cg-rev {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    margin: 0.2rem 0 0.55rem;
+  }
+
+  .cg-rev-h {
+    display: flex;
+    align-items: baseline;
+    gap: 0.25rem;
+    margin: 0 0 0.32rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--sl-color-gray-3);
+  }
+
+  .cg-rev-h em {
+    font-style: normal;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    opacity: 0.6;
+  }
+
+  .cg-rev-tip {
+    margin-left: auto;
+    font-size: 0.64rem;
+    font-weight: 400;
+    letter-spacing: 0;
+    color: var(--sl-color-gray-4);
+  }
+
+  .cg-chips,
+  .cg-picks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.32rem;
+  }
+
+  .cg-picks {
+    margin: 0.15rem 0 0.55rem;
+  }
+
+  .cg-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.2rem 0.48rem 0.2rem 0.3rem;
+    border-radius: 8px;
+    border: 1px solid var(--sl-color-hairline-light);
+    background: transparent;
+    font: inherit;
+    font-size: 0.74rem;
+    line-height: 1.4;
+    color: var(--sl-color-text);
+    cursor: pointer;
+    transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+  }
+
+  .cg-chip:hover {
+    border-color: color-mix(in srgb, var(--sl-color-accent) 45%, transparent);
+    background: color-mix(in srgb, var(--sl-color-accent) 8%, transparent);
+    color: var(--sl-color-accent);
+  }
+
+  .cg-chip img {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    object-fit: contain;
+  }
+
+  .cg-chip-n {
+    white-space: nowrap;
+  }
+
+  .cg-chip-role {
+    font-size: 0.62rem;
+    color: var(--sl-color-gray-4);
+    white-space: nowrap;
   }
 
   /* ---------- 报告 ---------- */
@@ -735,8 +1615,10 @@ const payload = {
 
   .cg-hint {
     margin: 0;
-    font-size: 0.82rem;
-    line-height: 1.8;
+    flex: 1;
+    min-width: 12rem;
+    font-size: 0.78rem;
+    line-height: 1.75;
     color: var(--sl-color-gray-3);
   }
 
@@ -750,10 +1632,20 @@ const payload = {
   }
 
   .cg-r-title b {
-    display: block;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.38rem;
     font-size: 1rem;
     font-weight: 680;
     color: var(--sl-color-text);
+  }
+
+  .cg-r-title b img {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    object-fit: contain;
   }
 
   .cg-r-sub {
