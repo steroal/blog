@@ -270,7 +270,7 @@ header.header {
    热点按各档尺寸等比换算（箭头尖端 = 4,3 @32px）。
    ============================================================ */
 html {
-  cursor: url('/cursor/cursor-32.png') 4 3, url('/cursor.svg') 4 3, auto;
+  cursor: url('/cursor/cursor-pointer-32.png') 4 3, url('/cursor-pointer.svg') 4 3, auto;
 }
 
 a,
@@ -284,7 +284,7 @@ summary,
 /* 125% / 150% 缩放 */
 @media (min-resolution: 1.25dppx) {
   html {
-    cursor: url('/cursor/cursor-48.png') 6 5, auto;
+    cursor: url('/cursor/cursor-pointer-48.png') 6 5, auto;
   }
 
   a,
@@ -299,7 +299,7 @@ summary,
 /* 175% / 200% 及以上缩放 */
 @media (min-resolution: 1.75dppx) {
   html {
-    cursor: url('/cursor/cursor-64.png') 8 6, auto;
+    cursor: url('/cursor/cursor-pointer-64.png') 8 6, auto;
   }
 
   a,
@@ -886,3 +886,47 @@ details.faq > :last-child {
     opacity: 1;
     transform: translateX(3px);
   }
+
+/* ============================================================
+   可访问性：全局焦点环与减少动效兜底
+   ============================================================ */
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--sl-color-accent);
+  outline-offset: 2px;
+  scroll-margin-top: calc(var(--sl-nav-height, 4rem) + 1rem);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html,
+  html:focus-within {
+    scroll-behavior: auto !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* 定向清零 hover 位移/缩放（不写 *:hover，避免破坏弹层居中定位） */
+  .icon-btn:hover,
+  .brand:hover,
+  .action-search button[data-open-modal]:hover,
+  .pagination-links a:hover,
+  .tool-pills span:hover,
+  .pm-card:hover,
+  .pm-card:hover .pm-card-go,
+  .mm-book:hover:not(.is-todo),
+  .cx-card:hover,
+  .cx-card:hover .cx-go,
+  .hero-btn:hover svg,
+  .hero-btn.solid:hover,
+  .hero-btn.ghost:hover {
+    transform: none !important;
+  }
+}

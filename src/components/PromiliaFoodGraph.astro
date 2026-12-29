@@ -60,7 +60,8 @@ const payload = {
         <span>反向</span>
       </button>
     </div>
-    <p class="fg-hint" id="fgHint">正向：点一道料理，向下连出它的食材和作物，并标出单份用量；按住 Shift 可多选。</p>
+    <button class="fg-multi-btn" type="button" data-multi-toggle aria-pressed="false" title="开启逐项多选">多选</button>
+    <p class="fg-hint" id="fgHint">正向：点料理看详情与用量；点食材与产出可反向查询。开「多选」或按住 Shift 多选；方向键移动，Enter/空格选择。</p>
   </div>
 
   <div class="fg-report" id="fgReport"></div>
@@ -72,9 +73,9 @@ const payload = {
       <h3 class="fg-h">料理 <em>{fdishSorted.length}</em></h3>
       <ul class="fg-list">
         {
-          fdishSorted.map((d) => (
+          fdishSorted.map((d, index) => (
             <li>
-              <button type="button" class="fg-node fg-dish" data-dish={d.name} aria-pressed="false">
+              <button type="button" class="fg-node fg-dish" data-dish={d.name} aria-pressed="false" tabindex={index === 0 ? '0' : '-1'}>
                 <span class="fg-star" data-s={d.star.slice(0, 1)}>{d.star}</span>
                 {iconOf.get(d.name) ? (
                   <img class="fg-ico" src={iconOf.get(d.name)} alt="" width="22" height="22" loading="lazy" />
@@ -92,9 +93,9 @@ const payload = {
       <h3 class="fg-h">食材 <em>{ingList.length}</em></h3>
       <ul class="fg-list">
         {
-          ingList.map((x) => (
+          ingList.map((x, index) => (
             <li>
-              <button type="button" class="fg-node fg-ing" data-ing={x.name} aria-pressed="false" tabindex="-1">
+              <button type="button" class="fg-node fg-ing" data-ing={x.name} tabindex={index === 0 ? '0' : '-1'}>
                 {foodMatIcon[x.name] ? (
                   <img class="fg-ico" src={foodMatIcon[x.name]} alt="" width="22" height="22" loading="lazy" />
                 ) : (
@@ -114,9 +115,9 @@ const payload = {
       <h3 class="fg-h">作物 / 产出 <em>{nodes.length}</em></h3>
       <ul class="fg-list">
         {
-          nodes.map((x) => (
+          nodes.map((x, index) => (
             <li>
-              <button type="button" class="fg-node fg-src" data-node={x.name} data-kind={x.kind} aria-pressed="false" tabindex="-1">
+              <button type="button" class="fg-node fg-src" data-node={x.name} data-kind={x.kind} tabindex={index === 0 ? '0' : '-1'}>
                 {foodMatIcon[x.name] ? (
                   <img class="fg-ico" src={foodMatIcon[x.name]} alt="" width="22" height="22" loading="lazy" />
                 ) : (
@@ -172,6 +173,7 @@ const payload = {
     const ingRows = Array.from(root.querySelectorAll<HTMLElement>('.fg-ing'));
     const nodeRows = Array.from(root.querySelectorAll<HTMLElement>('.fg-src'));
     const modeBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('.fg-mode-btn'));
+    const multiBtn = root.querySelector<HTMLButtonElement>('[data-multi-toggle]');
     const board = document.getElementById('fgBoard')!;
     const svg = document.getElementById('fgLinks') as unknown as SVGSVGElement;
     const report = document.getElementById('fgReport')!;
@@ -183,6 +185,7 @@ const payload = {
     const cropMap = new Map(P.crops.map((c) => [c.name, c]));
 
     let mode: Mode = 'fwd';
+    let multiSelect = false;
     let fwdSel: string[] = P.dishes[0] ? [P.dishes[0].name] : [];
     let revSel: RevPick[] = [];
 
@@ -340,26 +343,22 @@ const payload = {
         r.classList.toggle('is-on', on);
         r.classList.toggle('is-dim', !on);
         r.classList.toggle('is-sel', on);
-        r.setAttribute('aria-pressed', on ? 'true' : 'false');
-        r.title = '点一下只看这道；按住 Shift 点击可多选 / 取消';
       });
       ingRows.forEach((r) => {
         const on = ingSet.has(r.dataset.ing || '');
         r.classList.toggle('is-on', on);
         r.classList.toggle('is-dim', !on);
         r.classList.remove('is-sel');
-        r.setAttribute('aria-pressed', 'false');
-        r.removeAttribute('title');
       });
       nodeRows.forEach((r) => {
         const on = nodeSet.has(r.dataset.node || '');
         r.classList.toggle('is-on', on);
         r.classList.toggle('is-dim', !on);
         r.classList.remove('is-sel');
-        r.setAttribute('aria-pressed', 'false');
-        r.removeAttribute('title');
       });
       applyQty(dishes);
+      syncNodePressed();
+      syncNodeTitles();
     };
 
     const paintRev = (items: RevPick[], infos: Rev[]) => {
@@ -380,8 +379,6 @@ const payload = {
         r.classList.toggle('is-on', on);
         r.classList.toggle('is-dim', !on);
         r.classList.remove('is-sel');
-        r.setAttribute('aria-pressed', 'false');
-        r.title = '点一下切回正向，看这道菜的配方';
       });
       ingRows.forEach((r) => {
         const name = r.dataset.ing || '';
@@ -390,8 +387,6 @@ const payload = {
         r.classList.toggle('is-on', on);
         r.classList.toggle('is-dim', !on);
         r.classList.toggle('is-sel', sel);
-        r.setAttribute('aria-pressed', sel ? 'true' : 'false');
-        r.title = '点一下看它来自哪里、用在哪些料理；按住 Shift 可多选';
       });
       nodeRows.forEach((r) => {
         const name = r.dataset.node || '';
@@ -400,9 +395,9 @@ const payload = {
         r.classList.toggle('is-on', on);
         r.classList.toggle('is-dim', !on);
         r.classList.toggle('is-sel', sel);
-        r.setAttribute('aria-pressed', sel ? 'true' : 'false');
-        r.title = '点一下看它用来做什么；按住 Shift 可多选';
       });
+      syncNodePressed();
+      syncNodeTitles();
     };
 
     const anchor = (elx: HTMLElement, side: 'right' | 'left', b: DOMRect) => {
@@ -562,7 +557,7 @@ const payload = {
       report.replaceChildren();
       const head = el('div', 'fg-r-head');
       const t = el('div', 'fg-r-title');
-      t.append(el('b', '', `已选 ${dishes.length} 道料理`), el('span', 'fg-r-sub', '按住 Shift 点击料理可增减；点下面的标签只看一道。'));
+      t.append(el('b', '', `已选 ${dishes.length} 道料理`), el('span', 'fg-r-sub', '开「多选」或按住 Shift 可增减；点标签只看一项。'));
       head.appendChild(t);
 
       const { ingSet, nodeSet } = fwdSets(dishes);
@@ -654,7 +649,7 @@ const payload = {
 
       const head = el('div', 'fg-r-head');
       const t = el('div', 'fg-r-title');
-      t.append(el('b', '', `已选 ${items.length} 项`), el('span', 'fg-r-sub', '按住 Shift 继续点食材 / 材料可增减；点下面的标签只看一项。'));
+      t.append(el('b', '', `已选 ${items.length} 项`), el('span', 'fg-r-sub', '开「多选」或按住 Shift 可增减；点标签只看一项。'));
       head.appendChild(t);
 
       const nums = el('div', 'fg-r-nums');
@@ -793,6 +788,84 @@ const payload = {
       raf = requestAnimationFrame(draw);
     };
 
+    const columns: HTMLElement[][] = [dishRows, ingRows, nodeRows];
+    const listOfRow = (row: HTMLElement) => columns.find((list) => list.includes(row));
+
+    const renderHint = () => {
+      if (!hint) return;
+      if (mode === 'fwd') {
+        hint.textContent = multiSelect
+          ? '正向 · 多选已开：逐项点选/取消料理（至少留1项）；也可按住 Shift 增减。方向键移动，Enter/空格选择。'
+          : '正向：点料理看详情与用量；点食材与产出可反向查询。开「多选」或按住 Shift 多选；方向键移动，Enter/空格选择。';
+      } else {
+        hint.textContent = multiSelect
+          ? '反向 · 多选已开：逐项点选/取消食材与产出（至少留1项）；也可按住 Shift 增减。方向键移动，Enter/空格选择。共用不标单份数量。'
+          : '反向：点食材与产出查来源与用途；点料理切回正向。开「多选」或按住 Shift 多选；方向键移动，Enter/空格选择。共用不标单份数量。';
+      }
+    };
+
+    const syncNodePressed = () => {
+      if (mode === 'fwd') {
+        dishRows.forEach((r) => r.setAttribute('aria-pressed', fwdSel.includes(r.dataset.dish || '') ? 'true' : 'false'));
+        [...ingRows, ...nodeRows].forEach((r) => r.removeAttribute('aria-pressed'));
+        return;
+      }
+      dishRows.forEach((r) => r.removeAttribute('aria-pressed'));
+      ingRows.forEach((r) => {
+        const name = r.dataset.ing || '';
+        r.setAttribute('aria-pressed', revSel.some((p) => p.kind === 'ing' && p.name === name) ? 'true' : 'false');
+      });
+      nodeRows.forEach((r) => {
+        const name = r.dataset.node || '';
+        r.setAttribute('aria-pressed', revSel.some((p) => p.kind === 'node' && p.name === name) ? 'true' : 'false');
+      });
+    };
+
+    const syncNodeTitles = () => {
+      const toggleTip = multiSelect ? '点击选中/取消（至少留1项）' : '点击单选；Shift 点击多选/取消';
+      dishRows.forEach((r) => {
+        r.title = mode === 'rev' ? '点击或 Enter 切回正向，只看此料理' : toggleTip;
+      });
+      ingRows.forEach((r) => {
+        const name = r.dataset.ing || '';
+        r.title = mode === 'fwd' ? `${name} · 点击或 Enter 反向查询` : toggleTip;
+      });
+      nodeRows.forEach((r) => {
+        const name = r.dataset.node || '';
+        r.title = mode === 'fwd' ? `${name} · 点击或 Enter 反向查询` : toggleTip;
+      });
+    };
+
+    const syncMultiUI = () => {
+      if (multiBtn) {
+        multiBtn.setAttribute('aria-pressed', multiSelect ? 'true' : 'false');
+        multiBtn.classList.toggle('is-on', multiSelect);
+        multiBtn.title = multiSelect ? '关闭逐项多选（当前已逐项叠加）' : '开启逐项多选';
+      }
+      renderHint();
+      syncNodeTitles();
+    };
+
+    const setRovingInList = (rows: HTMLElement[], targetRow: HTMLElement | undefined) => {
+      rows.forEach((r) => r.setAttribute('tabindex', r === targetRow ? '0' : '-1'));
+    };
+
+    const syncRoving = () => {
+      columns.forEach((rows) => {
+        if (!rows.length) return;
+        const zeros = rows.filter((r) => r.getAttribute('tabindex') === '0');
+        if (zeros.length === 1) return;
+        setRovingInList(rows, zeros[0] || rows[0]);
+      });
+    };
+
+    const initRoving = () => {
+      const firstDish = dishRows.find((r) => fwdSel.includes(r.dataset.dish || '')) || dishRows[0];
+      setRovingInList(dishRows, firstDish);
+      setRovingInList(ingRows, ingRows[0]);
+      setRovingInList(nodeRows, nodeRows[0]);
+    };
+
     const syncModeUI = () => {
       root.dataset.mode = mode;
       modeBtns.forEach((b) => {
@@ -800,14 +873,8 @@ const payload = {
         b.classList.toggle('is-on', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
-      [...ingRows, ...nodeRows].forEach((r) => {
-        if (mode === 'rev') r.removeAttribute('tabindex');
-        else r.setAttribute('tabindex', '-1');
-      });
-      hint.textContent =
-        mode === 'fwd'
-          ? '正向：点一道料理，向下连出它的食材和作物，并标出单份用量；按住 Shift 可多选。'
-          : '反向：点食材或材料，向上连到会用到它的料理、向下连到它的来源；按住 Shift 可多选；多道菜共用一份料，不标数量。';
+      syncRoving();
+      renderHint();
     };
 
     const seedRev = (): RevPick[] => {
@@ -902,25 +969,102 @@ const payload = {
       if (target.length) selectRevPicks(target);
     };
 
-    dishRows.forEach((r) =>
-      r.addEventListener('click', (e) => {
-        const name = r.dataset.dish || '';
+    const activateNode = (row: HTMLElement, shiftKey: boolean) => {
+      const additive = Boolean(shiftKey) || multiSelect;
+      if (dishRows.includes(row)) {
+        const name = row.dataset.dish || '';
+        if (!name) return;
         if (mode === 'rev') selectDishes([name]);
-        else toggleDish(name, e.shiftKey);
-      }),
-    );
-    ingRows.forEach((r) =>
-      r.addEventListener('click', (e) => {
-        if (mode === 'rev') toggleRev('ing', r.dataset.ing || '', e.shiftKey);
-      }),
-    );
-    nodeRows.forEach((r) =>
-      r.addEventListener('click', (e) => {
-        if (mode === 'rev') toggleRev('node', r.dataset.node || '', e.shiftKey);
-      }),
-    );
-    modeBtns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode === 'rev' ? 'rev' : 'fwd')));
+        else toggleDish(name, additive);
+        return;
+      }
+      if (ingRows.includes(row)) {
+        const name = row.dataset.ing || '';
+        if (!name) return;
+        if (mode === 'rev') toggleRev('ing', name, additive);
+        else selectRevPicks([{ kind: 'ing', name }]);
+        return;
+      }
+      if (nodeRows.includes(row)) {
+        const name = row.dataset.node || '';
+        if (!name) return;
+        if (mode === 'rev') toggleRev('node', name, additive);
+        else selectRevPicks([{ kind: 'node', name }]);
+      }
+    };
 
+    let lastKeyboardActivate: { row: HTMLElement; time: number } | null = null;
+
+    [...dishRows, ...ingRows, ...nodeRows].forEach((row) => {
+      row.addEventListener('click', (e) => {
+        const list = listOfRow(row);
+        if (list) setRovingInList(list, row);
+        if (
+          e.detail === 0 &&
+          lastKeyboardActivate &&
+          lastKeyboardActivate.row === row &&
+          Date.now() - lastKeyboardActivate.time < 50
+        ) {
+          return;
+        }
+        activateNode(row, e.shiftKey);
+      });
+    });
+
+    board.addEventListener('focusin', (e) => {
+      const t = e.target as HTMLElement | null;
+      const row = t && typeof t.closest === 'function' ? t.closest<HTMLElement>('.fg-node') : null;
+      if (!row) return;
+      const list = listOfRow(row);
+      if (list && row.getAttribute('tabindex') !== '0') setRovingInList(list, row);
+    });
+
+    board.addEventListener('keydown', (e) => {
+      const t = e.target as HTMLElement | null;
+      const row = t && typeof t.closest === 'function' ? t.closest<HTMLElement>('.fg-node') : null;
+      if (!row) return;
+      const list = listOfRow(row);
+      if (!list) return;
+      const idx = list.indexOf(row);
+      if (idx < 0) return;
+
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (e.repeat) return;
+        lastKeyboardActivate = { row, time: Date.now() };
+        activateNode(row, e.shiftKey);
+        return;
+      }
+
+      let nextRow: HTMLElement | undefined;
+      if (e.key === 'ArrowDown') nextRow = list[Math.min(list.length - 1, idx + 1)];
+      else if (e.key === 'ArrowUp') nextRow = list[Math.max(0, idx - 1)];
+      else if (e.key === 'Home') nextRow = list[0];
+      else if (e.key === 'End') nextRow = list[list.length - 1];
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const colIdx = columns.indexOf(list);
+        const nextCol = columns[e.key === 'ArrowLeft' ? colIdx - 1 : colIdx + 1];
+        if (nextCol) nextRow = nextCol[Math.min(idx, nextCol.length - 1)];
+      } else return;
+
+      e.preventDefault();
+      if (nextRow) {
+        const targetList = listOfRow(nextRow) || list;
+        setRovingInList(targetList, nextRow);
+        nextRow.focus();
+      }
+    });
+
+    modeBtns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode === 'rev' ? 'rev' : 'fwd')));
+    if (multiBtn) {
+      multiBtn.addEventListener('click', () => {
+        multiSelect = !multiSelect;
+        syncMultiUI();
+      });
+    }
+
+    initRoving();
+    syncMultiUI();
     syncModeUI();
     if (fwdSel.length) selectDishes(fwdSel);
 
@@ -970,7 +1114,8 @@ const payload = {
     background: var(--sl-color-bg-nav);
   }
 
-  .fg-mode-btn {
+  .fg-mode-btn,
+  .fg-multi-btn {
     display: inline-flex;
     align-items: center;
     gap: 0.32rem;
@@ -986,28 +1131,49 @@ const payload = {
     transition: background-color 0.18s ease, color 0.18s ease;
   }
 
+  .fg-multi-btn {
+    flex: none;
+    min-height: 2rem;
+    white-space: nowrap;
+  }
+
+  @media (pointer: coarse) {
+    .fg-multi-btn {
+      min-height: 2.75rem;
+      min-width: 2.75rem;
+      justify-content: center;
+    }
+  }
+
   .fg-mode-btn svg {
     width: 14px;
     height: 14px;
     flex: none;
   }
 
-  .fg-mode-btn:hover {
+  .fg-mode-btn:hover,
+  .fg-multi-btn:hover {
     color: var(--sl-color-text);
     background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
   }
 
-  .fg-mode-btn.is-on {
+  .fg-mode-btn.is-on,
+  .fg-multi-btn.is-on {
     color: var(--sl-color-accent);
     background: color-mix(in srgb, var(--sl-color-accent) 12%, transparent);
     font-weight: 650;
   }
 
+  .fg-multi-btn.is-on {
+    box-shadow: inset 0 0 0 2px var(--sl-color-accent);
+  }
+
   .fg-mode-btn:focus-visible,
+  .fg-multi-btn:focus-visible,
   .fg-node:focus-visible,
   .fg-chip:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--sl-color-accent) 55%, transparent);
-    outline-offset: 1px;
+    outline: 2px solid var(--sl-color-accent);
+    outline-offset: 2px;
   }
 
   .fg-hint {
@@ -1349,25 +1515,11 @@ const payload = {
     font: inherit;
     color: inherit;
     text-align: left;
-    cursor: default;
+    cursor: pointer;
     transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.2s ease;
   }
 
-  .fg-dish {
-    cursor: pointer;
-  }
-
-  .fg-dish:hover {
-    background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
-  }
-
-  .fg[data-mode='rev'] .fg-ing,
-  .fg[data-mode='rev'] .fg-src {
-    cursor: pointer;
-  }
-
-  .fg[data-mode='rev'] .fg-ing:not(.is-dim):hover,
-  .fg[data-mode='rev'] .fg-src:not(.is-dim):hover {
+  .fg-node:hover {
     background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
   }
 
@@ -1512,6 +1664,7 @@ const payload = {
   @media (prefers-reduced-motion: reduce) {
     .fg-node,
     .fg-mode-btn,
+    .fg-multi-btn,
     .fg-chip {
       transition: none;
     }
@@ -1559,7 +1712,8 @@ const payload = {
     .fg-links {
       display: none;
     }
-    .fg-mode-btn {
+    .fg-mode-btn,
+    .fg-multi-btn {
       padding: 0.32rem 0.56rem;
       font-size: 0.76rem;
     }

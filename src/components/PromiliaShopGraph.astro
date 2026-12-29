@@ -70,7 +70,8 @@ const payload = {
         <span>反向</span>
       </button>
     </div>
-    <p class="cg-hint" id="cgHint">正向：点一件商品，连出它用到的半成品和材料，并算出一天最多做几件；按住 Shift 可多选。</p>
+    <button class="cg-multi-btn" type="button" data-multi-toggle aria-pressed="false" title="开启逐项多选">多选</button>
+    <p class="cg-hint" id="cgHint">正向：点商品看详情与用量；点半成品/材料可反向查询。开「多选」或按住 Shift 多选；方向键移动，Enter/空格选择。</p>
   </div>
 
   <div class="cg-report" id="cgReport">
@@ -84,9 +85,9 @@ const payload = {
       <h3 class="cg-h">商品 <em>{goodsSorted.length}</em></h3>
       <ul class="cg-list">
         {
-          goodsSorted.map((g) => (
+          goodsSorted.map((g, index) => (
             <li>
-              <button type="button" class="cg-node cg-good" data-good={g.name} aria-pressed="false">
+              <button type="button" class="cg-node cg-good" data-good={g.name} aria-pressed="false" tabindex={index === 0 ? '0' : '-1'}>
                 <span class="cg-star" data-s={g.star.slice(0, 1)}>{g.star}</span>
                 {craftIcon[g.name] ? (
                   <img class="cg-ico" src={craftIcon[g.name]} alt="" width="24" height="24" loading="lazy" />
@@ -104,9 +105,9 @@ const payload = {
       <h3 class="cg-h">半成品 <em>{semiOrder.length}</em></h3>
       <ul class="cg-list">
         {
-          semiOrder.map((s) => (
+          semiOrder.map((s, index) => (
             <li>
-              <button type="button" class="cg-node cg-semi" data-semi={s.name} aria-pressed="false" tabindex="-1">
+              <button type="button" class="cg-node cg-semi" data-semi={s.name} tabindex={index === 0 ? '0' : '-1'}>
                 {craftIcon[s.name] ? (
                   <img class="cg-ico" src={craftIcon[s.name]} alt="" width="24" height="24" loading="lazy" />
                 ) : null}
@@ -124,9 +125,9 @@ const payload = {
       <h3 class="cg-h">材料 <em>{raws.length}</em></h3>
       <ul class="cg-list">
         {
-          rawOrder.map((r) => (
+          rawOrder.map((r, index) => (
             <li>
-              <button type="button" class="cg-node cg-raw" data-raw={r.name} title={r.src} aria-pressed="false" tabindex="-1">
+              <button type="button" class="cg-node cg-raw" data-raw={r.name} title={r.src} tabindex={index === 0 ? '0' : '-1'}>
                 {craftIcon[r.name] ? (
                   <img class="cg-ico" src={craftIcon[r.name]} alt="" width="24" height="24" loading="lazy" />
                 ) : null}
@@ -173,6 +174,7 @@ const payload = {
     const semiRows = Array.from(root.querySelectorAll<HTMLElement>('.cg-semi'));
     const rawRows = Array.from(root.querySelectorAll<HTMLElement>('.cg-raw'));
     const modeBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('.cg-mode-btn'));
+    const multiBtn = root.querySelector<HTMLButtonElement>('[data-multi-toggle]');
     const board = document.getElementById('cgBoard')!;
     const svg = document.getElementById('cgLinks') as unknown as SVGSVGElement;
     const report = document.getElementById('cgReport')!;
@@ -184,8 +186,10 @@ const payload = {
 
     const BENCH = 2;
     let mode: Mode = 'fwd';
+    let multiSelect = false;
     let fwdSel: string[] = P.goods[0] ? [P.goods[0].name] : [];
     let revSel: RevPick[] = [];
+    const infoTips = new Map<HTMLElement, string>();
 
     const supplyOf = (name: string) => rawMap.get(name)?.day ?? 0;
     const el = (tag: string, cls?: string, text?: string) => {
@@ -318,13 +322,16 @@ const payload = {
         if (!cell) return;
         const a = semiAgg.get(row.dataset.semi || '');
         if (!a) {
-          row.removeAttribute('title');
+          infoTips.set(row, '');
           return;
         }
         cell.textContent = `×${fmt(a.total)}`;
-        row.title = single
-          ? `单件用量 ${fmt(a.total)}；按住 Shift 可多选商品合并用量`
-          : `合计 ${fmt(a.total)}：${a.parts.map((p) => `${p.label} ×${fmt(p.q)}`).join('、')}`;
+        infoTips.set(
+          row,
+          single
+            ? `单件用量 ${fmt(a.total)}`
+            : `合计 ${fmt(a.total)}：${a.parts.map((p) => `${p.label} ×${fmt(p.q)}`).join('、')}`,
+        );
       });
 
       rawRows.forEach((row) => {
@@ -335,7 +342,7 @@ const payload = {
         if (!cell) return;
         if (!list) {
           cell.textContent = '';
-          row.title = raw?.src ?? '';
+          infoTips.set(row, raw?.src ?? '');
           return;
         }
         cell.replaceChildren();
@@ -351,14 +358,17 @@ const payload = {
             em.textContent = ` (${fmt(total)})`;
             cell.appendChild(em);
           }
-          row.title = `做一件共需 ${fmt(total)} · 经由 ${list.map((t) => t.via).join('、')}`;
+          infoTips.set(row, `做一件共需 ${fmt(total)} · 经由 ${list.map((t) => t.via).join('、')}`);
         } else {
           cell.textContent = fmt(total);
           const byGood = new Map<string, number>();
           list.forEach((t) => byGood.set(t.good, (byGood.get(t.good) || 0) + t.q * t.per));
-          row.title = `合计 ${fmt(total)}（各做 1 件）：${Array.from(byGood.entries())
-            .map(([k, v]) => `${k} ${fmt(v)}`)
-            .join('、')}`;
+          infoTips.set(
+            row,
+            `合计 ${fmt(total)}（各做 1 件）：${Array.from(byGood.entries())
+              .map(([k, v]) => `${k} ${fmt(v)}`)
+              .join('、')}`,
+          );
         }
       });
 
@@ -376,25 +386,22 @@ const payload = {
         const on = chosen.has(elRow.dataset.good || '');
         elRow.classList.toggle('is-on', on);
         elRow.classList.toggle('is-dim', !on);
-        elRow.setAttribute('aria-pressed', on ? 'true' : 'false');
-        elRow.title = '点一下只看这件；按住 Shift 点击可多选 / 取消';
       });
       semiRows.forEach((elRow) => {
         const on = semiSet.has(elRow.dataset.semi || '');
         elRow.classList.toggle('is-on', on);
         elRow.classList.toggle('is-dim', !!goods.length && !on);
         elRow.classList.remove('is-sel');
-        elRow.setAttribute('aria-pressed', 'false');
-        elRow.removeAttribute('title');
       });
       rawRows.forEach((elRow) => {
         const on = rawSet.has(elRow.dataset.raw || '');
         elRow.classList.toggle('is-on', on);
         elRow.classList.toggle('is-dim', !!goods.length && !on);
         elRow.classList.remove('is-sel');
-        elRow.setAttribute('aria-pressed', 'false');
       });
       applyQty(goods);
+      syncNodePressed();
+      syncNodeTitles();
     };
 
     /** 反向查询：点半成品或材料，向上找会用到它的商品，向下找它的来源 */
@@ -459,8 +466,6 @@ const payload = {
         const on = goods.has(elRow.dataset.good || '');
         elRow.classList.toggle('is-on', on);
         elRow.classList.toggle('is-dim', !on);
-        elRow.setAttribute('aria-pressed', 'false');
-        elRow.title = '点一下切回正向，看这件商品的用料';
       });
       semiRows.forEach((elRow) => {
         const name = elRow.dataset.semi || '';
@@ -469,8 +474,7 @@ const payload = {
         elRow.classList.toggle('is-on', on);
         elRow.classList.toggle('is-dim', !on);
         elRow.classList.toggle('is-sel', sel);
-        elRow.setAttribute('aria-pressed', sel ? 'true' : 'false');
-        elRow.title = '点一下反向查这个半成品；按住 Shift 可多选';
+        infoTips.set(elRow, '');
       });
       rawRows.forEach((elRow) => {
         const name = elRow.dataset.raw || '';
@@ -479,9 +483,10 @@ const payload = {
         elRow.classList.toggle('is-on', on);
         elRow.classList.toggle('is-dim', !on);
         elRow.classList.toggle('is-sel', sel);
-        elRow.setAttribute('aria-pressed', sel ? 'true' : 'false');
-        elRow.title = rawMap.get(name)?.src ?? '';
+        infoTips.set(elRow, rawMap.get(name)?.src ?? '');
       });
+      syncNodePressed();
+      syncNodeTitles();
     };
 
     const anchor = (elx: HTMLElement, side: 'right' | 'left', b: DOMRect) => {
@@ -742,7 +747,7 @@ const payload = {
       const t = el('div', 'cg-r-title');
       t.append(
         el('b', '', `已选 ${goods.length} 件商品`),
-        el('span', 'cg-r-sub', '按住 Shift 点击商品可增减；把选中的商品各做 1 个算作「一套」。'),
+        el('span', 'cg-r-sub', '开「多选」或按住 Shift 可增减；点标签只看一项。'),
       );
       head.appendChild(t);
 
@@ -820,7 +825,7 @@ const payload = {
 
       const head = el('div', 'cg-r-head');
       const t = el('div', 'cg-r-title');
-      t.append(el('b', '', `已选 ${items.length} 项`), el('span', 'cg-r-sub', '按住 Shift 继续点半成品 / 材料可增减；点下面的标签只看一项。'));
+      t.append(el('b', '', `已选 ${items.length} 项`), el('span', 'cg-r-sub', '开「多选」或按住 Shift 可增减；点标签只看一项。'));
       head.appendChild(t);
 
       const nums = el('div', 'cg-r-nums');
@@ -1004,6 +1009,86 @@ const payload = {
       raf = requestAnimationFrame(draw);
     };
 
+    const columns: HTMLElement[][] = [goodRows, semiRows, rawRows];
+    const listOfRow = (row: HTMLElement) => columns.find((list) => list.includes(row));
+
+    const renderHint = () => {
+      if (!hint) return;
+      if (mode === 'fwd') {
+        hint.textContent = multiSelect
+          ? '正向 · 多选已开：逐项点选/取消商品（至少留1项）；也可按住 Shift 增减。方向键移动，Enter/空格选择。'
+          : '正向：点商品看详情与用量；点半成品/材料可反向查询。开「多选」或按住 Shift 多选；方向键移动，Enter/空格选择。';
+      } else {
+        hint.textContent = multiSelect
+          ? '反向 · 多选已开：逐项点选/取消半成品/材料（至少留1项）；也可按住 Shift 增减。方向键移动，Enter/空格选择。共用不标单份数量。'
+          : '反向：点半成品/材料查来源与用途；点商品切回正向。开「多选」或按住 Shift 多选；方向键移动，Enter/空格选择。共用不标单份数量。';
+      }
+    };
+
+    const syncNodePressed = () => {
+      if (mode === 'fwd') {
+        goodRows.forEach((r) => r.setAttribute('aria-pressed', fwdSel.includes(r.dataset.good || '') ? 'true' : 'false'));
+        [...semiRows, ...rawRows].forEach((r) => r.removeAttribute('aria-pressed'));
+        return;
+      }
+      goodRows.forEach((r) => r.removeAttribute('aria-pressed'));
+      semiRows.forEach((r) => {
+        const name = r.dataset.semi || '';
+        r.setAttribute('aria-pressed', revSel.some((p) => p.kind === 'semi' && p.name === name) ? 'true' : 'false');
+      });
+      rawRows.forEach((r) => {
+        const name = r.dataset.raw || '';
+        r.setAttribute('aria-pressed', revSel.some((p) => p.kind === 'raw' && p.name === name) ? 'true' : 'false');
+      });
+    };
+
+    const syncNodeTitles = () => {
+      const toggleTip = multiSelect ? '点击选中/取消（至少留1项）' : '点击单选；Shift 点击多选/取消';
+      goodRows.forEach((r) => {
+        r.title = mode === 'rev' ? '点击或 Enter 切回正向，只看此商品' : toggleTip;
+      });
+      semiRows.forEach((r) => {
+        const name = r.dataset.semi || '';
+        r.title = mode === 'fwd' ? `${name} · 点击或 Enter 反向查询` : toggleTip;
+      });
+      rawRows.forEach((r) => {
+        const info = infoTips.get(r) || '';
+        const prefix = info ? `${info} · ` : '';
+        if (mode === 'fwd') r.title = `${prefix}点击或 Enter 反向查询`;
+        else r.title = `${prefix}${toggleTip}`;
+      });
+    };
+
+    const syncMultiUI = () => {
+      if (multiBtn) {
+        multiBtn.setAttribute('aria-pressed', multiSelect ? 'true' : 'false');
+        multiBtn.classList.toggle('is-on', multiSelect);
+        multiBtn.title = multiSelect ? '关闭逐项多选（当前已逐项叠加）' : '开启逐项多选';
+      }
+      renderHint();
+      syncNodeTitles();
+    };
+
+    const setRovingInList = (rows: HTMLElement[], targetRow: HTMLElement | undefined) => {
+      rows.forEach((r) => r.setAttribute('tabindex', r === targetRow ? '0' : '-1'));
+    };
+
+    const syncRoving = () => {
+      columns.forEach((rows) => {
+        if (!rows.length) return;
+        const zeros = rows.filter((r) => r.getAttribute('tabindex') === '0');
+        if (zeros.length === 1) return;
+        setRovingInList(rows, zeros[0] || rows[0]);
+      });
+    };
+
+    const initRoving = () => {
+      const firstGood = goodRows.find((r) => fwdSel.includes(r.dataset.good || '')) || goodRows[0];
+      setRovingInList(goodRows, firstGood);
+      setRovingInList(semiRows, semiRows[0]);
+      setRovingInList(rawRows, rawRows[0]);
+    };
+
     const syncModeUI = () => {
       root.dataset.mode = mode;
       modeBtns.forEach((b) => {
@@ -1011,14 +1096,8 @@ const payload = {
         b.classList.toggle('is-on', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
-      [...semiRows, ...rawRows].forEach((r) => {
-        if (mode === 'rev') r.removeAttribute('tabindex');
-        else r.setAttribute('tabindex', '-1');
-      });
-      hint.textContent =
-        mode === 'fwd'
-          ? '正向：点一件商品，连出它用到的半成品和材料，并算出一天最多做几件；按住 Shift 可多选。'
-          : '反向：点半成品或材料，向上连到会用到它的商品、向下连到它的来源；按住 Shift 可多选；多件共用时不标数量。';
+      syncRoving();
+      renderHint();
     };
 
     const seedRev = (): RevPick[] => {
@@ -1106,25 +1185,102 @@ const payload = {
       if (target.length) selectRevPicks(target);
     };
 
-    goodRows.forEach((row) =>
-      row.addEventListener('click', (e) => {
+    const activateNode = (row: HTMLElement, shiftKey: boolean) => {
+      const additive = Boolean(shiftKey) || multiSelect;
+      if (goodRows.includes(row)) {
         const name = row.dataset.good || '';
+        if (!name) return;
         if (mode === 'rev') selectGoods([name]);
-        else toggleGood(name, e.shiftKey);
-      }),
-    );
-    semiRows.forEach((row) =>
-      row.addEventListener('click', (e) => {
-        if (mode === 'rev') toggleRev('semi', row.dataset.semi || '', e.shiftKey);
-      }),
-    );
-    rawRows.forEach((row) =>
-      row.addEventListener('click', (e) => {
-        if (mode === 'rev') toggleRev('raw', row.dataset.raw || '', e.shiftKey);
-      }),
-    );
-    modeBtns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode === 'rev' ? 'rev' : 'fwd')));
+        else toggleGood(name, additive);
+        return;
+      }
+      if (semiRows.includes(row)) {
+        const name = row.dataset.semi || '';
+        if (!name) return;
+        if (mode === 'rev') toggleRev('semi', name, additive);
+        else selectRevPicks([{ kind: 'semi', name }]);
+        return;
+      }
+      if (rawRows.includes(row)) {
+        const name = row.dataset.raw || '';
+        if (!name) return;
+        if (mode === 'rev') toggleRev('raw', name, additive);
+        else selectRevPicks([{ kind: 'raw', name }]);
+      }
+    };
 
+    let lastKeyboardActivate: { row: HTMLElement; time: number } | null = null;
+
+    [...goodRows, ...semiRows, ...rawRows].forEach((row) => {
+      row.addEventListener('click', (e) => {
+        const list = listOfRow(row);
+        if (list) setRovingInList(list, row);
+        if (
+          e.detail === 0 &&
+          lastKeyboardActivate &&
+          lastKeyboardActivate.row === row &&
+          Date.now() - lastKeyboardActivate.time < 50
+        ) {
+          return;
+        }
+        activateNode(row, e.shiftKey);
+      });
+    });
+
+    board.addEventListener('focusin', (e) => {
+      const t = e.target as HTMLElement | null;
+      const row = t && typeof t.closest === 'function' ? t.closest<HTMLElement>('.cg-node') : null;
+      if (!row) return;
+      const list = listOfRow(row);
+      if (list && row.getAttribute('tabindex') !== '0') setRovingInList(list, row);
+    });
+
+    board.addEventListener('keydown', (e) => {
+      const t = e.target as HTMLElement | null;
+      const row = t && typeof t.closest === 'function' ? t.closest<HTMLElement>('.cg-node') : null;
+      if (!row) return;
+      const list = listOfRow(row);
+      if (!list) return;
+      const idx = list.indexOf(row);
+      if (idx < 0) return;
+
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        if (e.repeat) return;
+        lastKeyboardActivate = { row, time: Date.now() };
+        activateNode(row, e.shiftKey);
+        return;
+      }
+
+      let nextRow: HTMLElement | undefined;
+      if (e.key === 'ArrowDown') nextRow = list[Math.min(list.length - 1, idx + 1)];
+      else if (e.key === 'ArrowUp') nextRow = list[Math.max(0, idx - 1)];
+      else if (e.key === 'Home') nextRow = list[0];
+      else if (e.key === 'End') nextRow = list[list.length - 1];
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        const colIdx = columns.indexOf(list);
+        const nextCol = columns[e.key === 'ArrowLeft' ? colIdx - 1 : colIdx + 1];
+        if (nextCol) nextRow = nextCol[Math.min(idx, nextCol.length - 1)];
+      } else return;
+
+      e.preventDefault();
+      if (nextRow) {
+        const targetList = listOfRow(nextRow) || list;
+        setRovingInList(targetList, nextRow);
+        nextRow.focus();
+      }
+    });
+
+    modeBtns.forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode === 'rev' ? 'rev' : 'fwd')));
+    if (multiBtn) {
+      multiBtn.addEventListener('click', () => {
+        multiSelect = !multiSelect;
+        syncMultiUI();
+      });
+    }
+
+    initRoving();
+    syncMultiUI();
     syncModeUI();
     if (fwdSel.length) selectGoods(fwdSel);
 
@@ -1176,7 +1332,8 @@ const payload = {
     background: var(--sl-color-bg-nav);
   }
 
-  .cg-mode-btn {
+  .cg-mode-btn,
+  .cg-multi-btn {
     display: inline-flex;
     align-items: center;
     gap: 0.32rem;
@@ -1192,28 +1349,49 @@ const payload = {
     transition: background-color 0.18s ease, color 0.18s ease;
   }
 
+  .cg-multi-btn {
+    flex: none;
+    min-height: 2rem;
+    white-space: nowrap;
+  }
+
+  @media (pointer: coarse) {
+    .cg-multi-btn {
+      min-height: 2.75rem;
+      min-width: 2.75rem;
+      justify-content: center;
+    }
+  }
+
   .cg-mode-btn svg {
     width: 14px;
     height: 14px;
     flex: none;
   }
 
-  .cg-mode-btn:hover {
+  .cg-mode-btn:hover,
+  .cg-multi-btn:hover {
     color: var(--sl-color-text);
     background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
   }
 
-  .cg-mode-btn.is-on {
+  .cg-mode-btn.is-on,
+  .cg-multi-btn.is-on {
     color: var(--sl-color-accent);
     background: color-mix(in srgb, var(--sl-color-accent) 12%, transparent);
     font-weight: 650;
   }
 
+  .cg-multi-btn.is-on {
+    box-shadow: inset 0 0 0 2px var(--sl-color-accent);
+  }
+
   .cg-mode-btn:focus-visible,
+  .cg-multi-btn:focus-visible,
   .cg-node:focus-visible,
   .cg-chip:focus-visible {
-    outline: 2px solid color-mix(in srgb, var(--sl-color-accent) 55%, transparent);
-    outline-offset: 1px;
+    outline: 2px solid var(--sl-color-accent);
+    outline-offset: 2px;
   }
 
   .cg-ico {
@@ -1324,25 +1502,11 @@ const payload = {
     font: inherit;
     color: inherit;
     text-align: left;
-    cursor: default;
+    cursor: pointer;
     transition: background-color 0.16s ease, border-color 0.16s ease, opacity 0.2s ease;
   }
 
-  .cg-good {
-    cursor: pointer;
-  }
-
-  .cg-good:hover {
-    background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
-  }
-
-  .cg[data-mode='rev'] .cg-semi,
-  .cg[data-mode='rev'] .cg-raw {
-    cursor: pointer;
-  }
-
-  .cg[data-mode='rev'] .cg-semi:not(.is-dim):hover,
-  .cg[data-mode='rev'] .cg-raw:not(.is-dim):hover {
+  .cg-node:hover {
     background: color-mix(in srgb, var(--sl-color-accent) 7%, transparent);
   }
 
